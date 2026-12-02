@@ -1,0 +1,203 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'username', 'usernameLower', 'displayName', 'country',
+          'level', 'elo', 'proPreview', 'defeatedChampions', 'skills', 'stats',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'username', 'usernameLower', 'displayName', 'avatarDataUrl',
+          'country', 'bio', 'level', 'elo', 'proPreview', 'defeatedChampions',
+          'skills', 'stats', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == uid && data.uid == request.auth.uid
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 24 && data.username.matches('^[a-zA-Z0-9_]+$')
+        && data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 24 && data.usernameLower.matches('^[a-z0-9_]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && (!('avatarDataUrl' in data) || data.avatarDataUrl == null || (data.avatarDataUrl is string && data.avatarDataUrl.size() <= 120000))
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 8
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 240))
+        && data.level in ['Principiante', 'Intermedio', 'Avanzado', 'Maestro']
+        && data.elo is number && data.elo >= 100 && data.elo <= 3500
+        && data.proPreview is bool
+        && data.defeatedChampions is list && data.defeatedChampions.size() <= 30
+        && (data.defeatedChampions.size() == 0 || data.defeatedChampions[0] is string)
+        && data.skills is map
+        && data.stats is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameClaim(data, usernameLower) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'createdAt'])
+        && isValidId(usernameLower)
+        && usernameLower.size() >= 3 && usernameLower.size() <= 24
+        && usernameLower.matches('^[a-z0-9_]+$')
+        && data.uid is string && data.uid == request.auth.uid
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 24
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedGame(data, uid) {
+      return data.keys().hasAll(['uid', 'title', 'pgn', 'result', 'mistakes', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'title', 'pgn', 'result', 'accuracyWhite', 'accuracyBlack', 'mistakes', 'createdAt'])
+        && data.uid is string && data.uid == uid && data.uid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.pgn is string && data.pgn.size() <= 20000
+        && data.result is string && data.result.size() >= 1 && data.result.size() <= 16
+        && (!('accuracyWhite' in data) || (data.accuracyWhite is number && data.accuracyWhite >= 0 && data.accuracyWhite <= 100))
+        && (!('accuracyBlack' in data) || (data.accuracyBlack is number && data.accuracyBlack >= 0 && data.accuracyBlack <= 100))
+        && data.mistakes is list && data.mistakes.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.keys().hasAll([
+          'fromUid', 'fromUsername', 'fromDisplayName',
+          'toUid', 'toUsername', 'toDisplayName',
+          'type', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'fromUsername', 'fromDisplayName',
+          'toUid', 'toUsername', 'toDisplayName',
+          'type', 'status', 'timeControl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.fromUid) && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && data.fromUsername is string && data.fromUsername.size() >= 3 && data.fromUsername.size() <= 24
+        && data.fromDisplayName is string && data.fromDisplayName.size() >= 1 && data.fromDisplayName.size() <= 48
+        && data.toUsername is string && data.toUsername.size() >= 3 && data.toUsername.size() <= 24
+        && data.toDisplayName is string && data.toDisplayName.size() >= 1 && data.toDisplayName.size() <= 48
+        && data.type in ['friend', 'challenge']
+        && data.status in ['pending', 'accepted', 'rejected']
+        && (!('timeControl' in data) || (data.timeControl is string && data.timeControl.size() <= 16))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Perfiles públicos (sin PII sensible)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isSignedIn();
+      allow list: if isSignedIn() && (resource.data.uid is string);
+
+      allow create: if isValidId(uid)
+        && isVerifiedUser()
+        && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(uid)
+        && isVerifiedUser()
+        && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'usernameLower', 'displayName', 'avatarDataUrl',
+          'country', 'bio', 'level', 'elo', 'proPreview',
+          'defeatedChampions', 'skills', 'stats', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // Subcolección de partidas guardadas del usuario (Master Gate)
+      match /savedGames/{gameId} {
+        allow get: if isValidId(uid) && isValidId(gameId) && isSignedIn() && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow list: if isSignedIn() && request.auth.uid == uid && resource.data.uid == request.auth.uid;
+
+        allow create: if isValidId(uid) && isValidId(gameId)
+          && isVerifiedUser()
+          && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && isValidSavedGame(incoming(), uid)
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isValidId(uid) && isValidId(gameId) && isSignedIn() && request.auth.uid == uid;
+      }
+    }
+
+    // Índice de unicidad de @nombre_de_usuario
+    match /usernames/{usernameLower} {
+      allow get: if isValidId(usernameLower) && isSignedIn();
+      allow list: if false;
+
+      allow create: if isValidId(usernameLower)
+        && isVerifiedUser()
+        && isValidUsernameClaim(incoming(), usernameLower)
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(usernameLower) && isSignedIn() && existing().uid == request.auth.uid;
+    }
+
+    // Solicitudes de amistad y retos
+    match /friendRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && isSignedIn()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidFriendRequest(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().fromUid))
+        && exists(/databases/$(database)/documents/users/$(incoming().toUid));
+
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidFriendRequest(incoming())
+        && existing().status == 'pending'
+        && existing().toUid == request.auth.uid
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['accepted', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isValidId(requestId)
+        && isSignedIn()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "projectId": "ajedrez-com",
+  "appId": "1:1027242242695:web:ca84b97a0d2debafa83e22",
+  "apiKey": "AIzaSyBhxV33Wyw_HSNlV5JDsCHcSK5NeUqIRrE",
+  "authDomain": "ajedrez-com.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-ajedrez-92a6e3e0-3d43-44a9-b392-169e81984ea7",
+  "storageBucket": "ajedrez-com.firebasestorage.app",
+  "messagingSenderId": "1027242242695",
+  "measurementId": "",
+  "oAuthClientId": "1027242242695-gjpmr7pc5jc12ch0hl36sg0bb50qcq5l.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}

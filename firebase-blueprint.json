@@ -1,0 +1,242 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil público del jugador de Ajedrez (sin PII sensible).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_]+$"
+        },
+        "usernameLower": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "avatarDataUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "country": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "level": {
+          "type": "string",
+          "enum": ["Principiante", "Intermedio", "Avanzado", "Maestro"]
+        },
+        "elo": {
+          "type": "number"
+        },
+        "proPreview": {
+          "type": "boolean"
+        },
+        "defeatedChampions": {
+          "type": "array"
+        },
+        "skills": {
+          "type": "object"
+        },
+        "stats": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "usernameLower",
+        "displayName",
+        "country",
+        "level",
+        "elo",
+        "proPreview",
+        "defeatedChampions",
+        "skills",
+        "stats",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Reserva única de @nombre_de_usuario vinculada al UID propietario.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "SavedGame": {
+      "title": "SavedGame",
+      "description": "Partida analizada o finalizada guardada para generar puzzles desde errores.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "pgn": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "result": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "accuracyWhite": {
+          "type": "number"
+        },
+        "accuracyBlack": {
+          "type": "number"
+        },
+        "mistakes": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "title", "pgn", "result", "mistakes", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Solicitudes de amistad o desafíos de partida entre usuarios.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24
+        },
+        "fromDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24
+        },
+        "toDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "type": {
+          "type": "string",
+          "enum": ["friend", "challenge"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "timeControl": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "fromUid",
+        "fromUsername",
+        "fromDisplayName",
+        "toUid",
+        "toUsername",
+        "toDisplayName",
+        "type",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfiles públicos de jugadores buscables por @nombre_de_usuario."
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Índice de unicidad para nombres de usuario."
+    },
+    "/users/{uid}/savedGames/{gameId}": {
+      "schema": { "$ref": "#/entities/SavedGame" },
+      "description": "Historial privado de partidas guardadas y errores para puzzles."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Solicitudes de amistad y retos de partida."
+    }
+  }
+}

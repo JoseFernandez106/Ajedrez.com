@@ -1,0 +1,6 @@
+{
+  "name": "Ajedrez",
+  "description": "Aplicación técnica y profesional de ajedrez offline con reloj de competición, barra de evaluación en tiempo real, premoves y flechas tácticas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
