@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BarChart3, BookOpen, Crown, Image as ImageIcon, Swords, User } from 'lucide-react';
+import { BarChart3, BookOpen, Crown, Image as ImageIcon, LayoutGrid, Swords } from 'lucide-react';
 import { AnalyzeView } from './components/AnalyzeView';
+import { OnboardingFlow } from './components/OnboardingFlow';
 import { PlayView, type MatchFinishSummary } from './components/PlayView';
-import { ProfileView } from './components/ProfileView';
+import { ProfileView, type MasSubWindow } from './components/ProfileView';
 import { LearnView } from './components/StructuralTabs';
 import { WALLPAPER_PRESETS, WallpaperModal } from './components/WallpaperModal';
 import { isFirebaseConfigured } from './firebase';
@@ -20,6 +21,7 @@ import {
 import type { AnalysisLoadPayload } from './types/analysis';
 import type { NavTab, WallpaperConfig } from './types/chess';
 import type { AuthMode, UserProfile } from './types/profile';
+import { hasActiveProPlan } from './utils/proCustomization';
 
 const WALLPAPER_STORAGE_KEY = 'ajedrez_wallpaper_v1';
 const PREFS_STORAGE_KEY = 'ajedrez_prefs_v1';
@@ -33,6 +35,7 @@ const DEFAULT_WALLPAPER: WallpaperConfig = {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('jugar');
+  const [requestedMasWindow, setRequestedMasWindow] = useState<MasSubWindow | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [analysisPayload, setAnalysisPayload] = useState<AnalysisLoadPayload | null>(null);
   const [customPlayFen, setCustomPlayFen] = useState<string | null>(null);
@@ -87,6 +90,10 @@ export default function App() {
     loadLocalProfile(defeatedIds)
   );
 
+  const [onboardingStep, setOnboardingStep] = useState<'splash' | 'auth' | 'wizard' | null>(
+    () => (loadLocalProfile([]).onboardingCompleted ? null : 'splash')
+  );
+
   // Escucha sesión de Firebase si está configurado
   useEffect(() => {
     const unsubscribe = subscribeFirebaseUser(async (fbUser) => {
@@ -96,6 +103,11 @@ export default function App() {
         try {
           const cloudProfile = await loadOrCreateCloudProfile(fbUser, defeatedIds);
           setUserProfile(cloudProfile);
+          if (cloudProfile.onboardingCompleted) {
+            setOnboardingStep(null);
+          } else {
+            setOnboardingStep((prev) => (prev === 'auth' ? 'wizard' : prev ?? 'wizard'));
+          }
           if (cloudProfile.defeatedChampions.length > 0) {
             setDefeatedIds((prev) =>
               Array.from(new Set([...prev, ...cloudProfile.defeatedChampions]))
@@ -254,9 +266,25 @@ export default function App() {
     setUserProfile(loadLocalProfile(defeatedIds));
   }, [defeatedIds]);
 
+  const handleCompleteOnboarding = useCallback(
+    async (patch: Partial<UserProfile>) => {
+      try {
+        const res = await persistProfileChanges(userProfile, {
+          ...patch,
+          onboardingCompleted: true,
+        });
+        setUserProfile(res.profile);
+      } finally {
+        setOnboardingStep(null);
+      }
+    },
+    [userProfile]
+  );
+
   const handleSignOut = useCallback(async () => {
     await logoutSession();
     setAuthMode('signed-out');
+    setOnboardingStep('auth');
   }, []);
 
   const handleOpenAnalysis = useCallback((payload: AnalysisLoadPayload) => {
@@ -312,61 +340,105 @@ export default function App() {
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="min-h-[40px] min-w-[40px] -mr-1.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-medium text-[#CBD5E1] hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap shrink-0"
-            aria-label="Cambiar fondo y preferencias"
-            title="Fondo de pantalla y ajustes"
-          >
-            <ImageIcon className="w-4 h-4 text-[#10B981]" />
-            <span className="hidden sm:inline">Fondo y ajustes</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setRequestedMasWindow('pro');
+                setActiveTab('mas');
+              }}
+              className={`min-h-[34px] px-2.5 rounded-xl border flex items-center gap-1.5 text-xs font-semibold transition-all btn-micro whitespace-nowrap shrink-0 ${
+                hasActiveProPlan(userProfile)
+                  ? 'bg-[#D4AF37]/20 border-[#D4AF37]/65 text-[#FDE68A]'
+                  : 'bg-[#181B22]/90 border-[#D4AF37]/45 hover:border-[#D4AF37] text-[#FDE68A]'
+              }`}
+              aria-label="Planes PRO y Canje"
+            >
+              <Crown className="w-3.5 h-3.5 text-[#D4AF37]" />
+              <span>{hasActiveProPlan(userProfile) ? 'PRO Activo' : 'Planes PRO'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="min-h-[40px] min-w-[40px] -mr-1.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-medium text-[#CBD5E1] hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap shrink-0"
+              aria-label="Cambiar fondo y preferencias"
+              title="Fondo de pantalla y ajustes"
+            >
+              <ImageIcon className="w-4 h-4 text-[#10B981]" />
+              <span className="hidden sm:inline">Fondo y ajustes</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Main Content Viewport */}
+      {/* Main Content Viewport con transición animada */}
       <main className="relative z-10 flex-1 pb-16">
-        {activeTab === 'jugar' && (
-          <PlayView
-            soundEnabled={soundEnabled}
-            hapticsEnabled={hapticsEnabled}
-            defeatedIds={defeatedIds}
-            onUnlockChampion={handleUnlockChampion}
-            customStartFen={customPlayFen}
-            onClearCustomStartFen={() => setCustomPlayFen(null)}
-            onOpenAnalysis={handleOpenAnalysis}
-            onMatchFinished={handleMatchFinished}
-          />
-        )}
-        {activeTab === 'aprender' && (
-          <LearnView
-            uid={userProfile.uid}
-            onSendToAnalyzer={handleOpenAnalysis}
-            onOpeningCompleted={handleOpeningCompleted}
-            onPuzzleSolved={handlePuzzleSolved}
-            onEndgameWon={handleEndgameWon}
-          />
-        )}
-        {activeTab === 'analizar' && (
-          <AnalyzeView
-            externalPayload={analysisPayload}
-            onPlayFromFen={handlePlayFromFen}
-            onGameEvaluated={handleGameEvaluated}
-          />
-        )}
-        {activeTab === 'perfil' && (
-          <ProfileView
-            authMode={authMode}
-            profile={userProfile}
-            defeatedIds={defeatedIds}
-            onUpdateProfile={setUserProfile}
-            onEnterGuestMode={handleEnterGuestMode}
-            onSignOut={handleSignOut}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onStartFriendChallenge={() => setActiveTab('jugar')}
-          />
-        )}
+        <div key={activeTab} className="animate-view-enter">
+          {activeTab === 'jugar' && (
+            <PlayView
+              soundEnabled={soundEnabled}
+              hapticsEnabled={hapticsEnabled}
+              defeatedIds={defeatedIds}
+              preferredCoachId={userProfile.coachId}
+              userElo={userProfile.elo}
+              userProfile={userProfile}
+              onUnlockChampion={handleUnlockChampion}
+              customStartFen={customPlayFen}
+              onClearCustomStartFen={() => setCustomPlayFen(null)}
+              onOpenAnalysis={handleOpenAnalysis}
+              onMatchFinished={handleMatchFinished}
+            />
+          )}
+          {activeTab === 'aprender' && (
+            <LearnView
+              uid={userProfile.uid}
+              onSendToAnalyzer={handleOpenAnalysis}
+              onOpeningCompleted={handleOpeningCompleted}
+              onPuzzleSolved={handlePuzzleSolved}
+              onEndgameWon={handleEndgameWon}
+            />
+          )}
+          {activeTab === 'analizar' && (
+            <AnalyzeView
+              uid={userProfile.uid}
+              externalPayload={analysisPayload}
+              onPlayFromFen={handlePlayFromFen}
+              onGameEvaluated={handleGameEvaluated}
+            />
+          )}
+          {activeTab === 'mas' && (
+            <ProfileView
+              authMode={authMode}
+              profile={userProfile}
+              defeatedIds={defeatedIds}
+              soundEnabled={soundEnabled}
+              hapticsEnabled={hapticsEnabled}
+              requestedSubWindow={requestedMasWindow}
+              onClearRequestedSubWindow={() => setRequestedMasWindow(null)}
+              onToggleSound={() => setSoundEnabled((s) => !s)}
+              onToggleHaptics={() => setHapticsEnabled((h) => !h)}
+              onUpdateProfile={setUserProfile}
+              onEnterGuestMode={handleEnterGuestMode}
+              onSignOut={handleSignOut}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onReplayOnboarding={() => setOnboardingStep('splash')}
+              onStartFriendChallenge={() => setActiveTab('jugar')}
+              onOpenGameInAnalyzer={(rec) =>
+                handleOpenAnalysis({
+                  id: rec.id,
+                  title: rec.title,
+                  whiteName: 'Blancas',
+                  whiteRating: null,
+                  blackName: 'Negras',
+                  blackRating: null,
+                  pgn: rec.pgn,
+                  sourceLabel: 'Perfil',
+                })
+              }
+            />
+          )}
+        </div>
       </main>
 
       {/* Fixed Bottom Navigation Bar (52px + safe area) */}
@@ -380,7 +452,7 @@ export default function App() {
               { id: 'jugar', label: 'Jugar', icon: Swords },
               { id: 'aprender', label: 'Aprender', icon: BookOpen },
               { id: 'analizar', label: 'Analizar', icon: BarChart3 },
-              { id: 'perfil', label: 'Perfil', icon: User },
+              { id: 'mas', label: 'Más', icon: LayoutGrid },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -390,7 +462,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-all active:scale-95 ${
                   isActive ? 'text-[#10B981]' : 'text-[#94A3B8] hover:text-[#E2E8F0]'
                 }`}
               >
@@ -406,6 +478,17 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {/* Flujo de Onboarding Animado */}
+      {onboardingStep !== null && (
+        <OnboardingFlow
+          initialStep={onboardingStep}
+          skipAuth={authMode !== 'signed-out'}
+          profile={userProfile}
+          onEnterGuestSession={handleEnterGuestMode}
+          onCompleteOnboarding={handleCompleteOnboarding}
+        />
+      )}
 
       {/* Wallpaper & Preferences Modal */}
       <WallpaperModal

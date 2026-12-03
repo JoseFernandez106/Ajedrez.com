@@ -37,6 +37,18 @@
           "minLength": 2,
           "maxLength": 8
         },
+        "department": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "municipality": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "fideTitle": {
+          "type": "string",
+          "maxLength": 16
+        },
         "bio": {
           "type": "string",
           "maxLength": 240
@@ -48,8 +60,56 @@
         "elo": {
           "type": "number"
         },
+        "coachId": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
         "proPreview": {
           "type": "boolean"
+        },
+        "subscriptionPlan": {
+          "type": "string",
+          "enum": ["none", "solo_insignia", "pro_mensual", "pro_anual"]
+        },
+        "subscriptionExpiresAt": {
+          "type": "string"
+        },
+        "lastRedeemedCode": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "proCustomization": {
+          "type": "object"
+        },
+        "accountCreatedAt": {
+          "type": "string"
+        },
+        "profileViews": {
+          "type": "number"
+        },
+        "friendsCount": {
+          "type": "number"
+        },
+        "dailyStreak": {
+          "type": "number"
+        },
+        "brilliantMovesCount": {
+          "type": "number"
+        },
+        "ratings": {
+          "type": "object"
+        },
+        "league": {
+          "type": "object"
+        },
+        "privacy": {
+          "type": "object"
+        },
+        "antiCheat": {
+          "type": "object"
         },
         "defeatedChampions": {
           "type": "array"
@@ -219,6 +279,75 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RedeemCode": {
+      "title": "RedeemCode",
+      "description": "Códigos de activación generados por el administrador para desbloquear planes PRO.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 40
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["solo_insignia", "pro_mensual", "pro_anual"]
+        },
+        "used": {
+          "type": "boolean"
+        },
+        "usedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "usedByUsername": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdByEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "usedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "plan", "used", "createdByEmail", "createdAt"]
+    },
+    "AdminUserIndex": {
+      "title": "AdminUserIndex",
+      "description": "Índice privado de correo y @usuario visible únicamente para el administrador.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "usernameLower": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "emailLower": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "usernameLower", "displayName", "emailLower", "updatedAt"]
     }
   },
   "firestore": {
@@ -237,6 +366,14 @@
     "/friendRequests/{requestId}": {
       "schema": { "$ref": "#/entities/FriendRequest" },
       "description": "Solicitudes de amistad y retos de partida."
+    },
+    "/redeem_codes/{codeId}": {
+      "schema": { "$ref": "#/entities/RedeemCode" },
+      "description": "Códigos canjeables para activar planes PRO manualmente."
+    },
+    "/adminUserIndex/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUserIndex" },
+      "description": "Índice restringido al administrador para buscar usuarios por correo."
     }
   }
 }

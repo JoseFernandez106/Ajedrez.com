@@ -21,12 +21,13 @@ export const ChampionsGallery: React.FC<ChampionsGalleryProps> = ({
   onSelectChampion,
 }) => {
   const [preferredColor, setPreferredColor] = useState<'w' | 'b' | 'random'>('w');
-  const [activeSection, setActiveSection] = useState<'all' | 'champion' | 'legend'>('all');
+  const [activeSection, setActiveSection] = useState<'all' | 'champion' | 'legend' | 'special'>('all');
 
   if (!open) return null;
 
   const officialChampions = CHAMPIONS_LIST.filter((c) => c.category === 'champion');
   const legends = CHAMPIONS_LIST.filter((c) => c.category === 'legend');
+  const specials = CHAMPIONS_LIST.filter((c) => c.category === 'special');
 
   const resolveColor = (): Color => {
     if (preferredColor === 'random') {
@@ -118,12 +119,13 @@ export const ChampionsGallery: React.FC<ChampionsGalleryProps> = ({
 
           {/* Color Choice + Category Tabs */}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0F1115]/80 border border-[#2A2F3D]">
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0F1115]/80 border border-[#2A2F3D] overflow-x-auto thin-scrollbar">
               {(
                 [
-                  { id: 'all', label: 'Todos (23)' },
-                  { id: 'champion', label: 'Campeones (19)' },
-                  { id: 'legend', label: 'Leyendas (4)' },
+                  { id: 'all', label: `Todos (${CHAMPIONS_LIST.length})` },
+                  { id: 'special', label: 'David 2436' },
+                  { id: 'champion', label: `Campeones (${officialChampions.length})` },
+                  { id: 'legend', label: `Leyendas (${legends.length})` },
                 ] as const
               ).map((tab) => (
                 <button
@@ -183,6 +185,20 @@ export const ChampionsGallery: React.FC<ChampionsGalleryProps> = ({
 
         {/* Scrollable Champions Grid */}
         <div className="p-4 sm:p-6 overflow-y-auto thin-scrollbar space-y-5">
+          {(activeSection === 'all' || activeSection === 'special') && specials.length > 0 && (
+            <section>
+              <div className="flex items-center gap-2 mb-2.5">
+                <Sparkles className="w-4 h-4 text-[#10B981]" />
+                <h3 className="font-display text-sm font-semibold text-[#10B981]">
+                  Reto Especial del Creador
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5">
+                {specials.map(renderCard)}
+              </div>
+            </section>
+          )}
+
           {(activeSection === 'all' || activeSection === 'champion') && (
             <section>
               <div className="flex items-center gap-2 mb-2.5">

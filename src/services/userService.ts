@@ -1,10 +1,13 @@
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
   updateProfile,
+  verifyBeforeUpdateEmail,
   type User,
 } from 'firebase/auth';
 import {
@@ -30,16 +33,25 @@ import {
 } from '../firebase';
 import type {
   AuthMode,
+  ClubItem,
+  ClubMessage,
+  DirectChatMessage,
   FriendRequestRecord,
   FriendRequestType,
+  LeagueDivisionId,
   PlayerLevel,
   PlayerSkills,
+  PrivacySettings,
   UserProfile,
 } from '../types/profile';
+import { DEFAULT_PRO_CUSTOMIZATION } from '../utils/proCustomization';
 
 const LOCAL_PROFILE_KEY = 'ajedrez_user_profile_v1';
 const LOCAL_AUTH_MODE_KEY = 'ajedrez_auth_mode_v1';
 const LOCAL_REQUESTS_KEY = 'ajedrez_friend_requests_v1';
+const LOCAL_CLUBS_KEY = 'ajedrez_clubs_v1';
+const LOCAL_CLUB_MSGS_KEY = 'ajedrez_club_messages_v1';
+const LOCAL_DIRECT_CHATS_KEY = 'ajedrez_direct_chats_v1';
 
 export interface CountryOption {
   code: string;
@@ -49,19 +61,42 @@ export interface CountryOption {
 
 export const COUNTRY_OPTIONS: CountryOption[] = [
   { code: 'ES', name: 'España', flag: '🇪🇸' },
+  { code: 'CO', name: 'Colombia', flag: '🇨🇴' },
   { code: 'AR', name: 'Argentina', flag: '🇦🇷' },
   { code: 'MX', name: 'México', flag: '🇲🇽' },
-  { code: 'CO', name: 'Colombia', flag: '🇨🇴' },
   { code: 'CL', name: 'Chile', flag: '🇨🇱' },
   { code: 'PE', name: 'Perú', flag: '🇵🇪' },
   { code: 'VE', name: 'Venezuela', flag: '🇻🇪' },
+  { code: 'EC', name: 'Ecuador', flag: '🇪🇨' },
   { code: 'UY', name: 'Uruguay', flag: '🇺🇾' },
+  { code: 'PY', name: 'Paraguay', flag: '🇵🇾' },
+  { code: 'BO', name: 'Bolivia', flag: '🇧🇴' },
+  { code: 'BR', name: 'Brasil', flag: '🇧🇷' },
+  { code: 'CR', name: 'Costa Rica', flag: '🇨🇷' },
+  { code: 'PA', name: 'Panamá', flag: '🇵🇦' },
+  { code: 'CU', name: 'Cuba', flag: '🇨🇺' },
+  { code: 'DO', name: 'República Dominicana', flag: '🇩🇴' },
+  { code: 'PR', name: 'Puerto Rico', flag: '🇵🇷' },
+  { code: 'GT', name: 'Guatemala', flag: '🇬🇹' },
+  { code: 'HN', name: 'Honduras', flag: '🇭🇳' },
+  { code: 'SV', name: 'El Salvador', flag: '🇸🇻' },
+  { code: 'NI', name: 'Nicaragua', flag: '🇳🇮' },
   { code: 'US', name: 'Estados Unidos', flag: '🇺🇸' },
   { code: 'IN', name: 'India', flag: '🇮🇳' },
   { code: 'NO', name: 'Noruega', flag: '🇳🇴' },
   { code: 'UZ', name: 'Uzbekistán', flag: '🇺🇿' },
   { code: 'INTL', name: 'Internacional', flag: '🌐' },
 ];
+
+export const DEFAULT_PRIVACY_SETTINGS: PrivacySettings = {
+  anonymousMode: false,
+  discoverableBy: 'everyone',
+  friendRequestsFrom: 'everyone',
+  clubInvitesFrom: 'everyone',
+  showFriendsListTo: 'friends',
+  showActivityTo: 'everyone',
+  allowCommentsFrom: 'friends',
+};
 
 export function getCountryDisplay(code: string): CountryOption {
   return COUNTRY_OPTIONS.find((c) => c.code === code) ?? COUNTRY_OPTIONS[COUNTRY_OPTIONS.length - 1];
@@ -85,11 +120,44 @@ export function createDefaultProfile(uid = 'guest_local', defeated: string[] = [
       uid === 'guest_local' ? 'invitado_pro' : `maestro_${uid.slice(0, 6).toLowerCase()}`,
     displayName: uid === 'guest_local' ? 'Jugador Invitado' : 'Ajedrecista',
     avatarDataUrl: null,
-    country: 'ES',
+    country: 'CO',
+    department: '',
+    municipality: '',
+    fideTitle: 'Ninguno',
     bio: 'Estudiando aperturas clásicas, cálculo táctico y finales teóricos.',
     level: 'Intermedio',
-    elo: 1200,
-    proPreview: false,
+    elo: 1350,
+    coachId: 'fischer',
+    onboardingCompleted: false,
+    // Modo Full Premium temporal para pruebas: todas las funciones desbloqueadas
+    proPreview: true,
+    subscriptionPlan: 'none',
+    subscriptionExpiresAt: null,
+    lastRedeemedCode: null,
+    proCustomization: { ...DEFAULT_PRO_CUSTOMIZATION },
+    accountCreatedAt: new Date().toISOString(),
+    profileViews: 28,
+    friendsCount: 3,
+    dailyStreak: 5,
+    brilliantMovesCount: 4,
+    ratings: {
+      bullet: 1290,
+      blitz: 1350,
+      rapid: 1410,
+      classical: 1380,
+      puzzles: 1520,
+    },
+    league: {
+      divisionId: 'madera',
+      points: 185,
+      rank: 9,
+    },
+    privacy: { ...DEFAULT_PRIVACY_SETTINGS },
+    antiCheat: {
+      status: 'clean',
+      suspiciousWinStreak: 0,
+      lastHighAccuracyPct: 0,
+    },
     defeatedChampions: defeated,
     skills: {
       apertura: 62,
@@ -99,12 +167,12 @@ export function createDefaultProfile(uid = 'guest_local', defeated: string[] = [
       tiempo: 64,
     },
     stats: {
-      gamesPlayed: 0,
-      wins: 0,
-      losses: 0,
-      draws: 0,
-      puzzlesSolved: 0,
-      openingsPracticed: 0,
+      gamesPlayed: 12,
+      wins: 7,
+      losses: 3,
+      draws: 2,
+      puzzlesSolved: 18,
+      openingsPracticed: 6,
     },
   };
 }
@@ -161,6 +229,15 @@ export function loadLocalProfile(fallbackDefeated: string[] = []): UserProfile {
       return {
         ...base,
         ...parsed,
+        proPreview: parsed.proPreview ?? true,
+        subscriptionPlan: parsed.subscriptionPlan ?? 'none',
+        subscriptionExpiresAt: parsed.subscriptionExpiresAt ?? null,
+        lastRedeemedCode: parsed.lastRedeemedCode ?? null,
+        proCustomization: { ...DEFAULT_PRO_CUSTOMIZATION, ...(parsed.proCustomization ?? {}) },
+        ratings: { ...base.ratings!, ...(parsed.ratings ?? {}) },
+        league: { ...base.league!, ...(parsed.league ?? {}) },
+        privacy: { ...DEFAULT_PRIVACY_SETTINGS, ...(parsed.privacy ?? {}) },
+        antiCheat: { ...base.antiCheat!, ...(parsed.antiCheat ?? {}) },
         skills: { ...base.skills, ...(parsed.skills ?? {}) },
         stats: { ...base.stats, ...(parsed.stats ?? {}) },
         defeatedChampions: Array.from(
@@ -305,6 +382,17 @@ export async function registerWithEmail(
   return cred.user;
 }
 
+export async function resetPasswordWithEmail(email: string): Promise<void> {
+  if (!isFirebaseConfigured || !auth) {
+    throw new Error('Firebase aún no está configurado.');
+  }
+  const clean = email.trim();
+  if (!clean) {
+    throw new Error('Escribe primero tu correo electrónico para recuperar tu contraseña.');
+  }
+  await sendPasswordResetEmail(auth, clean);
+}
+
 export async function logoutSession(): Promise<void> {
   setSavedAuthMode('signed-out');
   if (isFirebaseConfigured && auth?.currentUser) {
@@ -337,12 +425,30 @@ export async function loadOrCreateCloudProfile(
         ...base,
         ...data,
         uid: fbUser.uid,
+        proPreview: data.proPreview ?? true,
+        subscriptionPlan: data.subscriptionPlan ?? 'none',
+        subscriptionExpiresAt: data.subscriptionExpiresAt ?? null,
+        lastRedeemedCode: data.lastRedeemedCode ?? null,
+        proCustomization: { ...DEFAULT_PRO_CUSTOMIZATION, ...(data.proCustomization ?? {}) },
+        ratings: { ...base.ratings!, ...(data.ratings ?? {}) },
+        league: { ...base.league!, ...(data.league ?? {}) },
+        privacy: { ...DEFAULT_PRIVACY_SETTINGS, ...(data.privacy ?? {}) },
+        antiCheat: { ...base.antiCheat!, ...(data.antiCheat ?? {}) },
         defeatedChampions: Array.from(
           new Set([...(data.defeatedChampions ?? []), ...localDefeated])
         ),
         skills: { ...base.skills, ...(data.skills ?? {}) },
         stats: { ...base.stats, ...(data.stats ?? {}) },
       };
+      if (fbUser.emailVerified && fbUser.email) {
+        setDoc(doc(db, 'adminUserIndex', fbUser.uid), {
+          uid: fbUser.uid,
+          usernameLower: merged.usernameLower,
+          displayName: merged.displayName,
+          emailLower: fbUser.email.toLowerCase(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
       saveLocalProfile(merged);
       return merged;
     }
@@ -373,6 +479,15 @@ export async function loadOrCreateCloudProfile(
         username: newProfile.username,
         createdAt: serverTimestamp(),
       });
+      if (fbUser.email) {
+        batch.set(doc(db, 'adminUserIndex', fbUser.uid), {
+          uid: fbUser.uid,
+          usernameLower: newProfile.usernameLower,
+          displayName: newProfile.displayName,
+          emailLower: fbUser.email.toLowerCase(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       await batch.commit();
     }
 
@@ -417,60 +532,94 @@ export async function persistProfileChanges(
   const path = `users/${updated.uid}`;
 
   try {
-    if (usernameChanged) {
-      const claimRef = doc(db, 'usernames', updated.usernameLower);
-      const claimSnap = await getDoc(claimRef);
-      if (claimSnap.exists() && claimSnap.data()?.uid !== updated.uid) {
-        return {
-          profile: current,
-          error: `El nombre @${updated.username} ya está ocupado por otro jugador.`,
-        };
-      }
-      const batch = writeBatch(db);
-      batch.set(claimRef, {
-        uid: updated.uid,
-        username: updated.username,
-        createdAt: serverTimestamp(),
-      });
-      batch.update(doc(db, 'users', updated.uid), {
+      const firestorePayload = {
         username: updated.username,
         usernameLower: updated.usernameLower,
         displayName: updated.displayName,
         avatarDataUrl: updated.avatarDataUrl ?? null,
         country: updated.country,
+        department: updated.department ?? '',
+        municipality: updated.municipality ?? '',
+        fideTitle: updated.fideTitle ?? 'Ninguno',
         bio: updated.bio,
         level: updated.level,
         elo: updated.elo,
+        coachId: updated.coachId ?? 'fischer',
+        onboardingCompleted: Boolean(updated.onboardingCompleted),
         proPreview: updated.proPreview,
+        subscriptionPlan: updated.subscriptionPlan ?? 'none',
+        subscriptionExpiresAt: updated.subscriptionExpiresAt ?? null,
+        lastRedeemedCode: updated.lastRedeemedCode ?? null,
+        proCustomization: updated.proCustomization ?? DEFAULT_PRO_CUSTOMIZATION,
+        accountCreatedAt: updated.accountCreatedAt ?? new Date().toISOString(),
+        profileViews: updated.profileViews ?? 0,
+        friendsCount: updated.friendsCount ?? 0,
+        dailyStreak: updated.dailyStreak ?? 1,
+        brilliantMovesCount: updated.brilliantMovesCount ?? 0,
+        ratings: updated.ratings ?? {
+          bullet: updated.elo,
+          blitz: updated.elo,
+          rapid: updated.elo,
+          classical: updated.elo,
+          puzzles: updated.elo + 120,
+        },
+        league: updated.league ?? { divisionId: 'madera', points: 0, rank: 20 },
+        privacy: updated.privacy ?? DEFAULT_PRIVACY_SETTINGS,
+        antiCheat: updated.antiCheat ?? {
+          status: 'clean',
+          suspiciousWinStreak: 0,
+          lastHighAccuracyPct: 0,
+        },
         defeatedChampions: updated.defeatedChampions,
         skills: updated.skills,
         stats: updated.stats,
         updatedAt: serverTimestamp(),
-      });
-      await batch.commit();
-    } else {
-      await updateDoc(doc(db, 'users', updated.uid), {
-        username: updated.username,
-        usernameLower: updated.usernameLower,
-        displayName: updated.displayName,
-        avatarDataUrl: updated.avatarDataUrl ?? null,
-        country: updated.country,
-        bio: updated.bio,
-        level: updated.level,
-        elo: updated.elo,
-        proPreview: updated.proPreview,
-        defeatedChampions: updated.defeatedChampions,
-        skills: updated.skills,
-        stats: updated.stats,
-        updatedAt: serverTimestamp(),
-      });
-    }
+      };
 
-    return { profile: updated };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+      if (usernameChanged) {
+        const claimRef = doc(db, 'usernames', updated.usernameLower);
+        const claimSnap = await getDoc(claimRef);
+        if (claimSnap.exists() && claimSnap.data()?.uid !== updated.uid) {
+          return {
+            profile: current,
+            error: `El nombre @${updated.username} ya está ocupado por otro jugador.`,
+          };
+        }
+        const batch = writeBatch(db);
+        batch.set(claimRef, {
+          uid: updated.uid,
+          username: updated.username,
+          createdAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'users', updated.uid), firestorePayload);
+        if (auth.currentUser.email) {
+          batch.set(doc(db, 'adminUserIndex', updated.uid), {
+            uid: updated.uid,
+            usernameLower: updated.usernameLower,
+            displayName: updated.displayName,
+            emailLower: auth.currentUser.email.toLowerCase(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } else {
+        await updateDoc(doc(db, 'users', updated.uid), firestorePayload);
+        if (auth.currentUser.email) {
+          setDoc(doc(db, 'adminUserIndex', updated.uid), {
+            uid: updated.uid,
+            usernameLower: updated.usernameLower,
+            displayName: updated.displayName,
+            emailLower: auth.currentUser.email.toLowerCase(),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      }
+
+      return { profile: updated };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
   }
-}
 
 export function computeNextLevelFromElo(elo: number): PlayerLevel {
   if (elo >= 2100) return 'Maestro';
@@ -505,9 +654,29 @@ export function applyMatchMetricsToProfile(
     tiempo: clampSkill(profile.skills.tiempo + (params.outcome === 'win' ? 2 : 0)),
   };
 
+  const leaguePointsGain = params.outcome === 'win' ? 18 : params.outcome === 'draw' ? 7 : 3;
+  const currentLeague = profile.league ?? { divisionId: 'madera' as LeagueDivisionId, points: 100, rank: 10 };
+  const currentRatings = profile.ratings ?? {
+    bullet: profile.elo - 40,
+    blitz: profile.elo,
+    rapid: profile.elo + 50,
+    classical: profile.elo + 20,
+    puzzles: profile.elo + 150,
+  };
+
   return {
     elo: nextElo,
     level: computeNextLevelFromElo(nextElo),
+    ratings: {
+      ...currentRatings,
+      blitz: nextElo,
+      rapid: Math.max(400, currentRatings.rapid + (params.outcome === 'win' ? 10 : params.outcome === 'loss' ? -8 : 1)),
+    },
+    league: {
+      ...currentLeague,
+      points: currentLeague.points + leaguePointsGain,
+      rank: Math.max(1, currentLeague.rank - (params.outcome === 'win' ? 1 : 0)),
+    },
     skills: nextSkills,
     stats: {
       ...profile.stats,
@@ -702,3 +871,150 @@ export async function respondToFriendRequest(
     }
   }
 }
+
+export async function updateAccountEmail(newEmail: string): Promise<string> {
+  const clean = newEmail.trim();
+  if (!clean || !clean.includes('@')) {
+    throw new Error('Ingresa un correo electrónico válido.');
+  }
+  if (!isFirebaseConfigured || !auth?.currentUser) {
+    throw new Error('Inicia sesión con correo o Google para cambiar el correo vinculado.');
+  }
+  await verifyBeforeUpdateEmail(auth.currentUser, clean);
+  return `Se envió un enlace de verificación a ${clean}. Confírmalo para completar el cambio.`;
+}
+
+export async function updateAccountPassword(newPass: string): Promise<string> {
+  if (newPass.length < 6) {
+    throw new Error('La nueva contraseña debe tener al menos 6 caracteres.');
+  }
+  if (!isFirebaseConfigured || !auth?.currentUser) {
+    throw new Error('Inicia sesión con correo o Google para actualizar tu contraseña.');
+  }
+  await updatePassword(auth.currentUser, newPass);
+  return 'Contraseña actualizada correctamente.';
+}
+
+const DEFAULT_CLUBS: ClubItem[] = [
+  {
+    id: 'club-hispano',
+    name: 'Maestros de Hispanoamérica',
+    description: 'Torneos semanales Blitz 3+2, análisis de partidas clásicas y preparación ECO.',
+    emblem: 'crown',
+    accentHex: '#D4AF37',
+    country: 'ES',
+    membersCount: 428,
+    avgElo: 1640,
+    joined: true,
+  },
+  {
+    id: 'club-caribe',
+    name: 'Táctica Caribeña & Gambitos',
+    description: 'Para jugadores agresivos amantes de la Siciliana, Gambito de Rey y sacrificios.',
+    emblem: 'flame',
+    accentHex: '#10B981',
+    country: 'CO',
+    membersCount: 312,
+    avgElo: 1510,
+    joined: false,
+  },
+  {
+    id: 'club-andino',
+    name: 'Academia Finales Andina',
+    description: 'Estudio profundo de finales de torres, oposición y teoría de maestros.',
+    emblem: 'shield',
+    accentHex: '#60A5FA',
+    country: 'AR',
+    membersCount: 189,
+    avgElo: 1790,
+    joined: false,
+  },
+  {
+    id: 'club-mx',
+    name: 'Caballeros de México',
+    description: 'Comunidad abierta para partidas amistosas, match por equipos y estudio.',
+    emblem: 'knight',
+    accentHex: '#F59E0B',
+    country: 'MX',
+    membersCount: 274,
+    avgElo: 1460,
+    joined: false,
+  },
+];
+
+export function loadClubs(): ClubItem[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_CLUBS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // Ignore
+  }
+  return DEFAULT_CLUBS;
+}
+
+export function saveClubs(clubs: ClubItem[]): void {
+  try {
+    localStorage.setItem(LOCAL_CLUBS_KEY, JSON.stringify(clubs));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadClubMessages(clubId: string): ClubMessage[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_CLUB_MSGS_KEY);
+    const all: ClubMessage[] = raw ? JSON.parse(raw) : [];
+    const filtered = all.filter((m) => m.clubId === clubId);
+    if (filtered.length > 0) return filtered;
+  } catch {
+    // Ignore
+  }
+  return [
+    {
+      id: `seed-${clubId}`,
+      clubId,
+      senderName: 'Capitana Sofía',
+      senderUsername: 'sofia_gm_lab',
+      text: 'Bienvenidos al chat del club. Hoy a las 20:00 tenemos arena Blitz 3+2.',
+      createdAt: new Date(Date.now() - 3600_000).toISOString(),
+    },
+  ];
+}
+
+export function addClubMessage(msg: ClubMessage): ClubMessage[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_CLUB_MSGS_KEY);
+    const all: ClubMessage[] = raw ? JSON.parse(raw) : [];
+    const next = [...all, msg].slice(-120);
+    localStorage.setItem(LOCAL_CLUB_MSGS_KEY, JSON.stringify(next));
+    return next.filter((m) => m.clubId === msg.clubId);
+  } catch {
+    return [msg];
+  }
+}
+
+export function loadDirectChats(peerUid: string): DirectChatMessage[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_DIRECT_CHATS_KEY);
+    const all: DirectChatMessage[] = raw ? JSON.parse(raw) : [];
+    return all.filter((m) => m.peerUid === peerUid);
+  } catch {
+    return [];
+  }
+}
+
+export function sendDirectChatMessage(msg: DirectChatMessage): DirectChatMessage[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_DIRECT_CHATS_KEY);
+    const all: DirectChatMessage[] = raw ? JSON.parse(raw) : [];
+    const next = [...all, msg].slice(-150);
+    localStorage.setItem(LOCAL_DIRECT_CHATS_KEY, JSON.stringify(next));
+    return next.filter((m) => m.peerUid === msg.peerUid);
+  } catch {
+    return [msg];
+  }
+}
+

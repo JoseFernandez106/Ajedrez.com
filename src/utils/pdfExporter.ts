@@ -190,8 +190,16 @@ export function exportAnalysisToPdf(params: ExportPdfParams): void {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(248, 250, 252);
-  doc.text(`Blancas · Precisión ${accuracy.whiteOverall}%`, margin + 4, cursorY + 6.5);
-  doc.text(`Negras · Precisión ${accuracy.blackOverall}%`, margin + cardW + 8, cursorY + 6.5);
+  doc.text(
+    `Blancas · Precisión ${accuracy.whiteOverall.toFixed(1)}% · Elo est. ${accuracy.performanceElo.white}`,
+    margin + 4,
+    cursorY + 6.5
+  );
+  doc.text(
+    `Negras · Precisión ${accuracy.blackOverall.toFixed(1)}% · Elo est. ${accuracy.performanceElo.black}`,
+    margin + cardW + 8,
+    cursorY + 6.5
+  );
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);

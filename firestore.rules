@@ -27,6 +27,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'josealbertofernandezpushaina97@gmail.com';
+    }
+
     function isValidUserProfile(data, uid) {
       return data.keys().hasAll([
           'uid', 'username', 'usernameLower', 'displayName', 'country',
@@ -35,19 +40,41 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'username', 'usernameLower', 'displayName', 'avatarDataUrl',
-          'country', 'bio', 'level', 'elo', 'proPreview', 'defeatedChampions',
-          'skills', 'stats', 'createdAt', 'updatedAt'
+          'country', 'department', 'municipality', 'fideTitle', 'bio', 'level', 'elo',
+          'coachId', 'onboardingCompleted', 'proPreview',
+          'subscriptionPlan', 'subscriptionExpiresAt', 'lastRedeemedCode', 'proCustomization',
+          'accountCreatedAt', 'profileViews', 'friendsCount', 'dailyStreak', 'brilliantMovesCount',
+          'ratings', 'league', 'privacy', 'antiCheat',
+          'defeatedChampions', 'skills', 'stats', 'createdAt', 'updatedAt'
         ])
-        && data.uid is string && data.uid == uid && data.uid == request.auth.uid
+        && data.uid is string && data.uid == uid
         && data.username is string && data.username.size() >= 3 && data.username.size() <= 24 && data.username.matches('^[a-zA-Z0-9_]+$')
         && data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 24 && data.usernameLower.matches('^[a-z0-9_]+$')
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
         && (!('avatarDataUrl' in data) || data.avatarDataUrl == null || (data.avatarDataUrl is string && data.avatarDataUrl.size() <= 120000))
         && data.country is string && data.country.size() >= 2 && data.country.size() <= 8
+        && (!('department' in data) || (data.department is string && data.department.size() <= 64))
+        && (!('municipality' in data) || (data.municipality is string && data.municipality.size() <= 64))
+        && (!('fideTitle' in data) || (data.fideTitle is string && data.fideTitle.size() <= 16))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 240))
         && data.level in ['Principiante', 'Intermedio', 'Avanzado', 'Maestro']
         && data.elo is number && data.elo >= 100 && data.elo <= 3500
+        && (!('coachId' in data) || (data.coachId is string && data.coachId.size() <= 48))
+        && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
         && data.proPreview is bool
+        && (!('subscriptionPlan' in data) || data.subscriptionPlan in ['none', 'solo_insignia', 'pro_mensual', 'pro_anual'])
+        && (!('subscriptionExpiresAt' in data) || data.subscriptionExpiresAt == null || (data.subscriptionExpiresAt is string && data.subscriptionExpiresAt.size() <= 64))
+        && (!('lastRedeemedCode' in data) || data.lastRedeemedCode == null || (data.lastRedeemedCode is string && data.lastRedeemedCode.size() <= 48))
+        && (!('proCustomization' in data) || data.proCustomization is map)
+        && (!('accountCreatedAt' in data) || (data.accountCreatedAt is string && data.accountCreatedAt.size() <= 64))
+        && (!('profileViews' in data) || (data.profileViews is number && data.profileViews >= 0))
+        && (!('friendsCount' in data) || (data.friendsCount is number && data.friendsCount >= 0))
+        && (!('dailyStreak' in data) || (data.dailyStreak is number && data.dailyStreak >= 0))
+        && (!('brilliantMovesCount' in data) || (data.brilliantMovesCount is number && data.brilliantMovesCount >= 0))
+        && (!('ratings' in data) || data.ratings is map)
+        && (!('league' in data) || data.league is map)
+        && (!('privacy' in data) || data.privacy is map)
+        && (!('antiCheat' in data) || data.antiCheat is map)
         && data.defeatedChampions is list && data.defeatedChampions.size() <= 30
         && (data.defeatedChampions.size() == 0 || data.defeatedChampions[0] is string)
         && data.skills is map
@@ -104,6 +131,44 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRedeemCode(data, codeId) {
+      return data.keys().hasAll(['code', 'plan', 'used', 'createdByEmail', 'createdAt'])
+        && data.keys().hasOnly(['code', 'plan', 'used', 'usedBy', 'usedByUsername', 'createdByEmail', 'createdAt', 'usedAt'])
+        && data.code is string && data.code == codeId && data.code.size() >= 6 && data.code.size() <= 40
+        && data.plan in ['solo_insignia', 'pro_mensual', 'pro_anual']
+        && data.used is bool
+        && (!('usedBy' in data) || data.usedBy == null || (data.usedBy is string && data.usedBy.size() <= 128))
+        && (!('usedByUsername' in data) || data.usedByUsername == null || (data.usedByUsername is string && data.usedByUsername.size() <= 32))
+        && data.createdByEmail is string && data.createdByEmail.size() <= 120
+        && data.createdAt is timestamp
+        && (!('usedAt' in data) || data.usedAt == null || data.usedAt is timestamp);
+    }
+
+    function isValidAdminUserIndex(data, uid) {
+      return data.keys().hasAll(['uid', 'usernameLower', 'displayName', 'emailLower', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'usernameLower', 'displayName', 'emailLower', 'updatedAt'])
+        && data.uid is string && data.uid == uid
+        && data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 24
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.emailLower is string && data.emailLower.size() <= 140
+        && data.updatedAt is timestamp;
+    }
+
+    // Verifica que un cambio a un plan de pago por un usuario estándar esté respaldado por un código canjeado en la misma transacción
+    function isAuthorizedPlanUpdate(uid) {
+      return !('subscriptionPlan' in incoming())
+        || incoming().subscriptionPlan == 'none'
+        || ('subscriptionPlan' in existing() && incoming().subscriptionPlan == existing().subscriptionPlan)
+        || (
+          incoming().lastRedeemedCode is string
+          && isValidId(incoming().lastRedeemedCode)
+          && get(/databases/$(database)/documents/redeem_codes/$(incoming().lastRedeemedCode)).data.used == false
+          && getAfter(/databases/$(database)/documents/redeem_codes/$(incoming().lastRedeemedCode)).data.used == true
+          && getAfter(/databases/$(database)/documents/redeem_codes/$(incoming().lastRedeemedCode)).data.usedBy == uid
+          && getAfter(/databases/$(database)/documents/redeem_codes/$(incoming().lastRedeemedCode)).data.plan == incoming().subscriptionPlan
+        );
+    }
+
     // Perfiles públicos (sin PII sensible)
     match /users/{uid} {
       allow get: if isValidId(uid) && isSignedIn();
@@ -113,21 +178,34 @@ service cloud.firestore {
         && isVerifiedUser()
         && request.auth.uid == uid
         && isValidUserProfile(incoming(), uid)
+        && (!('subscriptionPlan' in incoming()) || incoming().subscriptionPlan == 'none')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isValidId(uid)
-        && isVerifiedUser()
-        && request.auth.uid == uid
         && isValidUserProfile(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'username', 'usernameLower', 'displayName', 'avatarDataUrl',
-          'country', 'bio', 'level', 'elo', 'proPreview',
-          'defeatedChampions', 'skills', 'stats', 'updatedAt'
-        ]);
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'proPreview', 'subscriptionPlan', 'subscriptionExpiresAt', 'fideTitle', 'antiCheat', 'updatedAt'
+          ]))
+          || (
+            isVerifiedUser()
+            && request.auth.uid == uid
+            && isAuthorizedPlanUpdate(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'usernameLower', 'displayName', 'avatarDataUrl',
+              'country', 'department', 'municipality', 'fideTitle', 'bio', 'level', 'elo',
+              'coachId', 'onboardingCompleted', 'proPreview',
+              'subscriptionPlan', 'subscriptionExpiresAt', 'lastRedeemedCode', 'proCustomization',
+              'accountCreatedAt', 'profileViews', 'friendsCount', 'dailyStreak', 'brilliantMovesCount',
+              'ratings', 'league', 'privacy', 'antiCheat',
+              'defeatedChampions', 'skills', 'stats', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if false;
 
@@ -198,6 +276,52 @@ service cloud.firestore {
       allow delete: if isValidId(requestId)
         && isSignedIn()
         && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // Códigos de activación PRO (canje atómico por usuario, gestión exclusiva Admin)
+    match /redeem_codes/{codeId} {
+      allow get: if isValidId(codeId) && isSignedIn();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(codeId)
+        && isAdmin()
+        && isValidRedeemCode(incoming(), codeId)
+        && incoming().used == false
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(codeId)
+        && isValidRedeemCode(incoming(), codeId)
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().used == false
+            && incoming().used == true
+            && incoming().usedBy == request.auth.uid
+            && incoming().code == existing().code
+            && incoming().plan == existing().plan
+            && incoming().createdByEmail == existing().createdByEmail
+            && incoming().createdAt == existing().createdAt
+            && incoming().usedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedBy', 'usedByUsername', 'usedAt'])
+          )
+        );
+
+      allow delete: if isValidId(codeId) && isAdmin();
+    }
+
+    // Índice privado de correos para búsqueda en el Panel Admin
+    match /adminUserIndex/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create, update: if isValidId(uid)
+        && isVerifiedUser()
+        && request.auth.uid == uid
+        && isValidAdminUserIndex(incoming(), uid)
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
     }
   }
 }

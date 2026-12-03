@@ -21,6 +21,40 @@ const PIECE_NAME_ES: Record<PieceSymbol, string> = {
   k: 'rey',
 };
 
+/**
+ * Chess.com / Lichess calibrated Win% probability from centipawns (mover's perspective):
+ * Win%(cp) = 50 + 50 * (2 / (1 + exp(-0.00368208 * cp)) - 1)
+ */
+export function centipawnsToWinPercent(cp: number, mateInMover: number | null = null): number {
+  if (mateInMover !== null) {
+    if (mateInMover > 0) return 100;
+    if (mateInMover < 0) return 0;
+  }
+  const clamped = Math.max(-2500, Math.min(2500, cp));
+  const raw = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
+  return Math.max(0, Math.min(100, raw));
+}
+
+/**
+ * Converts per-move Win% drop into a 0..100 move accuracy score:
+ * - If Win% loss < 1.5%, move scores 98.0% - 100.0% so clean/winning games reach 98% - 99.9%.
+ * - Larger drops decay smoothly on a calibrated exponential curve.
+ */
+export function winPctLossToMoveAccuracy(
+  winPctLoss: number,
+  isForcedBestOrBook = false
+): number {
+  if (isForcedBestOrBook || winPctLoss <= 0) {
+    return 100;
+  }
+  if (winPctLoss < 1.5) {
+    const acc = 100 - (winPctLoss / 1.5) * 2.0;
+    return Math.max(98.0, Math.min(100, Number(acc.toFixed(2))));
+  }
+  const acc = 98.0 * Math.exp(-0.048 * (winPctLoss - 1.5));
+  return Math.max(0, Math.min(98.0, Number(acc.toFixed(2))));
+}
+
 function computeMaterialTotal(chess: Chess, color: Color): number {
   let total = 0;
   const board = chess.board();
@@ -115,16 +149,24 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
 
   const cpLoss = Math.max(0, bestMoverCp - afterMoverCp);
 
+  const winPctBefore = centipawnsToWinPercent(bestMoverCp, bestMateMover);
+  const winPctAfter = centipawnsToWinPercent(afterMoverCp, afterMateMover);
+  const winPctLoss = Math.max(0, Number((winPctBefore - winPctAfter).toFixed(2)));
+
   const beforeChess = new Chess(fenBefore);
   const afterChess = new Chess(fenAfter);
 
   const movedUci = `${move.from}${move.to}${move.promotion ?? ''}`;
   const isEngineTop = evalBefore.bestMove === movedUci;
+  const moveAccuracy = winPctLossToMoveAccuracy(
+    winPctLoss,
+    isEngineTop || afterChess.isCheckmate()
+  );
 
-  // 1. Check opening book (first 14 plies)
-  if (ply <= 14) {
+  // 1. Check opening book (first 16 plies)
+  if (ply <= 16) {
     const bookCheck = isBookPosition(fenAfter);
-    if (bookCheck.isBook) {
+    if (bookCheck.isBook && winPctLoss < 5) {
       return {
         type: 'book',
         symbol: '📖',
@@ -133,6 +175,8 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
           ? `Teoría de apertura (${bookCheck.openingName}): desarrollo sólido y control central.`
           : 'Jugada teórica de apertura que respeta los principios de desarrollo.',
         cpLoss,
+        winPctLoss: 0,
+        moveAccuracy: 100,
       };
     }
   }
@@ -145,13 +189,15 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
       label: 'Jaque Mate',
       explanation: `¡Remate definitivo! Das jaque mate en ${move.to} y concluyes la partida.`,
       cpLoss: 0,
+      winPctLoss: 0,
+      moveAccuracy: 100,
     };
   }
 
-  // 3. Missed forced mate or decisive winning advantage (>= +300 cp or mate)
+  // 3. Missed forced mate or decisive winning advantage
   if (
-    (bestMateMover !== null && bestMateMover > 0 && (afterMateMover === null || afterMateMover <= 0) && afterMoverCp < 450) ||
-    (bestMoverCp >= 320 && afterMoverCp <= 80)
+    (bestMateMover !== null && bestMateMover > 0 && (afterMateMover === null || afterMateMover <= 0) && winPctLoss >= 8) ||
+    (winPctBefore >= 82 && winPctAfter <= 58)
   ) {
     return {
       type: 'missed-win',
@@ -162,13 +208,15 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
           ? `Dejaste escapar un mate forzado en ${bestMateMover} jugadas que tenías disponible.`
           : 'Dejaste escapar una ventaja decisiva que aseguraba la victoria.',
       cpLoss,
+      winPctLoss,
+      moveAccuracy,
     };
   }
 
-  // 4. Blunder (>= 220 cp loss or allowed forced mate)
+  // 4. Blunder (allowed forced mate or Win% loss >= 18% with significant cp loss)
   if (
     (afterMateMover !== null && afterMateMover < 0 && (bestMateMover === null || bestMateMover >= 0)) ||
-    cpLoss >= 220
+    (winPctLoss >= 18 && cpLoss >= 150)
   ) {
     const hanging = detectHangingPiece(afterChess, mover);
     let explanation = 'Error grave: pierdes ventaja significativa o entregas material clave.';
@@ -183,22 +231,26 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
       label: 'Error Grave',
       explanation,
       cpLoss,
+      winPctLoss,
+      moveAccuracy,
     };
   }
 
-  // 5. Miss (failed to punish opponent's immediate blunder/mistake when >= +150 cp was available)
-  if (prevMoveWasError && cpLoss >= 120) {
+  // 5. Miss (failed to punish opponent's immediate error)
+  if (prevMoveWasError && winPctLoss >= 10 && cpLoss >= 100) {
     return {
       type: 'miss',
       symbol: '✖️',
       label: 'Omisión',
       explanation: `No aprovechaste el error previo del rival; existía un golpe táctico más fuerte (${evalBefore.bestMove}).`,
       cpLoss,
+      winPctLoss,
+      moveAccuracy,
     };
   }
 
-  // 6. Mistake (110..219 cp loss)
-  if (cpLoss >= 110) {
+  // 6. Mistake (Win% loss 9.5..17.9%)
+  if (winPctLoss >= 9.5 && cpLoss >= 85) {
     const hanging = detectHangingPiece(afterChess, mover);
     const explanation = hanging
       ? `Cuidado táctico: tu ${PIECE_NAME_ES[hanging.type]} en ${hanging.square} queda vulnerable tras esta jugada.`
@@ -209,11 +261,13 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
       label: 'Error',
       explanation,
       cpLoss,
+      winPctLoss,
+      moveAccuracy,
     };
   }
 
-  // 7. Inaccuracy (50..109 cp loss)
-  if (cpLoss >= 50) {
+  // 7. Inaccuracy (Win% loss 4.2..9.4%)
+  if (winPctLoss >= 4.2 && cpLoss >= 40) {
     return {
       type: 'inaccuracy',
       symbol: '?!',
@@ -223,17 +277,23 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
           ? 'Imprecisión: este avance de peón debilita casillas clave o retrasa el desarrollo.'
           : 'Imprecisión: jugada jugable, aunque había una opción más precisa para mantener la presión.',
       cpLoss,
+      winPctLoss,
+      moveAccuracy,
     };
   }
 
-  // 8. Brilliant ("!!"): material sacrifice or leaving a higher-value piece en prise while keeping/gaining strong advantage (cpLoss <= 20)
-  const matBefore = computeMaterialTotal(beforeChess, mover) - computeMaterialTotal(beforeChess, mover === 'w' ? 'b' : 'w');
-  const matAfter = computeMaterialTotal(afterChess, mover) - computeMaterialTotal(afterChess, mover === 'w' ? 'b' : 'w');
+  // 8. Brilliant ("!!"): sound material sacrifice or piece en prise keeping strong advantage
+  const matBefore =
+    computeMaterialTotal(beforeChess, mover) -
+    computeMaterialTotal(beforeChess, mover === 'w' ? 'b' : 'w');
+  const matAfter =
+    computeMaterialTotal(afterChess, mover) -
+    computeMaterialTotal(afterChess, mover === 'w' ? 'b' : 'w');
   const isSacrifice = matAfter < matBefore || Boolean(detectHangingPiece(afterChess, mover));
   const isUniqueWinner =
-    secondMoverCp !== null && bestMoverCp - secondMoverCp >= 130 && afterMoverCp >= 80;
+    secondMoverCp !== null && bestMoverCp - secondMoverCp >= 120 && afterMoverCp >= 75;
 
-  if (cpLoss <= 22 && isSacrifice && afterMoverCp >= 40 && (isEngineTop || isUniqueWinner)) {
+  if (winPctLoss <= 2.2 && isSacrifice && afterMoverCp >= 40 && (isEngineTop || isUniqueWinner)) {
     return {
       type: 'brilliant',
       symbol: '!!',
@@ -241,13 +301,15 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
       explanation:
         '¡Sacrificio brillante! Entregas material con cálculo exacto para desorganizar al rival o abrir líneas al rey.',
       cpLoss,
+      winPctLoss,
+      moveAccuracy: Math.max(99, moveAccuracy),
     };
   }
 
-  // 9. Great Move ("!"): only move / sharp critical gain
+  // 9. Great Move ("!"): only move / sharp critical tactical find
   if (
-    cpLoss <= 18 &&
-    ((secondMoverCp !== null && bestMoverCp - secondMoverCp >= 115 && afterMoverCp >= -20) ||
+    winPctLoss <= 1.8 &&
+    ((secondMoverCp !== null && bestMoverCp - secondMoverCp >= 110 && afterMoverCp >= -20) ||
       (isEngineTop && detectDoubleAttack(afterChess, move.to, mover)))
   ) {
     const isFork = detectDoubleAttack(afterChess, move.to, mover);
@@ -259,11 +321,13 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
         ? `¡Ataque doble en ${move.to}! Amenazas dos objetivos clave simultáneamente.`
         : 'Gran jugada: encontraste la única respuesta crítica que sostiene o dispara tu ventaja.',
       cpLoss,
+      winPctLoss,
+      moveAccuracy: Math.max(98.5, moveAccuracy),
     };
   }
 
   // 10. Best ("⭐") vs Excellent ("👍")
-  if (isEngineTop || cpLoss <= 12) {
+  if (isEngineTop || winPctLoss <= 0.7 || cpLoss <= 10) {
     let explanation = 'Mejor jugada del motor: optimiza la coordinación y actividad de tus piezas.';
     if (move.isKingsideCastle() || move.isQueensideCastle()) {
       explanation = 'Enroque oportuno: aseguras al rey y conectas las torres en el momento justo.';
@@ -278,6 +342,8 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
       label: 'Mejor Jugada',
       explanation,
       cpLoss,
+      winPctLoss,
+      moveAccuracy: isEngineTop ? 100 : moveAccuracy,
     };
   }
 
@@ -287,5 +353,7 @@ export function classifyPlayedMove(input: ClassifyMoveInput): MoveClassification
     label: 'Excelente',
     explanation: 'Jugada excelente y muy sólida; mantiene intacta la armonía de tu posición.',
     cpLoss,
+    winPctLoss,
+    moveAccuracy,
   };
 }

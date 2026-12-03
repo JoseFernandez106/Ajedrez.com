@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
+  ArrowLeft,
   ArrowUpDown,
   Award,
+  ClipboardPaste,
   Download,
   ExternalLink,
   GitBranch,
   Globe,
+  History,
   KeyRound,
   Loader2,
   Microscope,
   PencilRuler,
+  PlusCircle,
   RotateCcw,
   Search,
   Sparkles,
@@ -25,6 +29,7 @@ import {
 } from '../engine/gameAnalyzer';
 import { classifyPlayedMove } from '../engine/moveClassifier';
 import { fetchExternalPlayerGames } from '../services/chessApis';
+import { getSavedGames } from '../services/savedGamesService';
 import type {
   AnalysisLoadPayload,
   ExternalPlatform,
@@ -40,9 +45,11 @@ import type {
   SquareHighlight,
   TacticalArrow,
 } from '../types/chess';
+import type { SavedGameRecord } from '../types/profile';
 import { evaluatePosition } from '../utils/evaluation';
 import { exportAnalysisToPdf } from '../utils/pdfExporter';
 import { BoardEditorView } from './BoardEditorView';
+import { BoardToolsBar } from './BoardToolsBar';
 import { ChessBoard } from './ChessBoard';
 import { CoachChatPanel } from './CoachChatPanel';
 import { CoachPanel } from './CoachPanel';
@@ -50,7 +57,7 @@ import { EvalBar } from './EvalBar';
 import { EvalGraph } from './EvalGraph';
 import { MoveHistory } from './MoveHistory';
 
-type AnalyzeSubTab = 'importar' | 'revision' | 'editor';
+type AnalyzeSubTab = 'hub' | 'importar' | 'revision' | 'editor' | 'historial';
 type GameFilter = 'all' | 'win' | 'loss' | 'w' | 'b';
 
 const INITIAL_FEN = new Chess().fen();
@@ -67,6 +74,7 @@ const BADGE_LEGEND: { type: MoveBadgeType; label: string; symbol: string; color:
 ];
 
 interface AnalyzeViewProps {
+  uid?: string;
   externalPayload: AnalysisLoadPayload | null;
   onPlayFromFen: (fen: string) => void;
   onGameEvaluated?: (summary: {
@@ -80,13 +88,19 @@ interface AnalyzeViewProps {
 }
 
 export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
+  uid = 'guest_local',
   externalPayload,
   onPlayFromFen,
   onGameEvaluated,
 }) => {
   const [subTab, setSubTab] = useState<AnalyzeSubTab>(() =>
-    externalPayload ? 'revision' : 'importar'
+    externalPayload ? 'revision' : 'hub'
   );
+  const [pgnPasteText, setPgnPasteText] = useState<string>('');
+  const [pgnPasteError, setPgnPasteError] = useState<string | null>(null);
+  const [savedHistory, setSavedHistory] = useState<SavedGameRecord[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState<boolean>(false);
+  const [selfPlayMode, setSelfPlayMode] = useState<boolean>(false);
 
   // --- Chess.com / Lichess Importer State ---
   const [platform, setPlatform] = useState<ExternalPlatform>('chesscom');
@@ -136,10 +150,14 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
 
   // Board Display State
   const [flipped, setFlipped] = useState<boolean>(false);
+  const [arrowMode, setArrowMode] = useState<boolean>(false);
+  const [activeArrowColor, setActiveArrowColor] = useState<ArrowColor>('green');
   const [arrows, setArrows] = useState<TacticalArrow[]>([]);
   const [highlights, setHighlights] = useState<SquareHighlight[]>([]);
   const [liveBestMove, setLiveBestMove] = useState<string>('');
   const [liveEval, setLiveEval] = useState<EvaluationResult>(() => evaluatePosition(INITIAL_FEN));
+  const [hintLoading, setHintLoading] = useState<boolean>(false);
+  const [hintMessage, setHintMessage] = useState<string | null>(null);
 
   const startDeepEvaluation = useCallback(
     async (startFen: string, baseEntries: MoveHistoryEntry[]) => {
@@ -173,7 +191,10 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
         setKeyMoments(result.keyMoments);
         setIsAnalyzingGame(false);
         if (onGameEvaluated && result.entries.length > 0) {
-          const breakdown = computeAccuracyBreakdown(result.entries);
+          const breakdown = computeAccuracyBreakdown(result.entries, {
+            whiteRating: whitePlayer.rating,
+            blackRating: blackPlayer.rating,
+          });
           onGameEvaluated({
             id: `analyzed_${Date.now()}`,
             title: sessionTitle || 'Partida analizada',
@@ -208,6 +229,7 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
       }
 
       setSessionTitle(payload.title);
+      setSelfPlayMode(Boolean(payload.sourceLabel === 'Nuevo Análisis'));
       setWhitePlayer({ name: payload.whiteName, rating: payload.whiteRating });
       setBlackPlayer({ name: payload.blackName, rating: payload.blackRating });
       setInitialFen(parsedInit);
@@ -225,6 +247,31 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
     },
     [startDeepEvaluation]
   );
+
+  const openSavedHistory = useCallback(async () => {
+    setSubTab('historial');
+    setLoadingHistory(true);
+    try {
+      const list = await getSavedGames(uid);
+      setSavedHistory(list);
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, [uid]);
+
+  const startSelfPlayAnalysis = useCallback(() => {
+    loadIntoReview({
+      id: `self-analysis-${Date.now()}`,
+      title: 'Nuevo Análisis · Jugar contra sí mismo',
+      whiteName: 'Blancas (Análisis)',
+      whiteRating: null,
+      blackName: 'Negras (Análisis)',
+      blackRating: null,
+      initialFen: INITIAL_FEN,
+      entries: [],
+      sourceLabel: 'Nuevo Análisis',
+    });
+  }, [loadIntoReview]);
 
   // React to incoming payload from PlayView or PDF Reader
   useEffect(() => {
@@ -281,7 +328,14 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
     };
   }, [displayedFen]);
 
-  const accuracy = useMemo(() => computeAccuracyBreakdown(mainEntries), [mainEntries]);
+  const accuracy = useMemo(
+    () =>
+      computeAccuracyBreakdown(mainEntries, {
+        whiteRating: whitePlayer.rating,
+        blackRating: blackPlayer.rating,
+      }),
+    [mainEntries, whitePlayer.rating, blackPlayer.rating]
+  );
 
   const handleBoardInteractiveMove = useCallback(
     (from: Square, to: Square, promotion?: Exclude<PieceSymbol, 'k' | 'p'>): boolean => {
@@ -305,6 +359,68 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
             );
           }
           // Continue into variant exploration!
+        } catch {
+          return false;
+        }
+      }
+
+      // Self-play mode at the end of main line: append directly to mainEntries with live badges & eval
+      if (selfPlayMode && !inVariantBranch && activePly === mainEntries.length) {
+        const chess = new Chess(displayedFen);
+        try {
+          const mv = chess.move({ from, to, promotion: promotion ?? 'q' });
+          if (!mv) return false;
+          const nextFen = chess.fen();
+          const quick = evaluatePosition(nextFen);
+          const newPly = mainEntries.length + 1;
+
+          const newEntry: MoveHistoryEntry = {
+            ply: newPly,
+            moveNumber: Math.floor((newPly - 1) / 2) + 1,
+            color: mv.color,
+            san: mv.san,
+            uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+            from: mv.from,
+            to: mv.to,
+            fen: nextFen,
+            captured: mv.captured,
+            isCheck: chess.inCheck(),
+            isCheckmate: chess.isCheckmate(),
+            evalScore: quick.centipawns,
+            mateIn: quick.mateIn,
+          };
+
+          setMainEntries((prev) => [...prev, newEntry]);
+          setActivePly(newPly);
+
+          Promise.all([
+            chessEngine.analyzePosition(displayedFen, { depth: 9, movetimeMs: 260 }),
+            chessEngine.analyzePosition(nextFen, { depth: 9, movetimeMs: 260 }),
+          ]).then(([evBefore, evAfter]) => {
+            const cls = classifyPlayedMove({
+              fenBefore: displayedFen,
+              fenAfter: nextFen,
+              move: mv,
+              ply: newPly,
+              evalBefore: evBefore,
+              evalAfter: evAfter,
+            });
+            setMainEntries((curr) =>
+              curr.map((item) =>
+                item.ply === newPly
+                  ? {
+                      ...item,
+                      evalScore: evAfter.evalCp,
+                      mateIn: evAfter.mateIn,
+                      bestMoveBefore: evBefore.bestMove,
+                      classification: cls,
+                    }
+                  : item
+              )
+            );
+          });
+
+          return true;
         } catch {
           return false;
         }
@@ -379,9 +495,11 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
       keyMomentIdx,
       keyMoments,
       displayedFen,
+      selfPlayMode,
       inVariantBranch,
       branchAnchorPly,
       activePly,
+      mainEntries.length,
       branchEntries,
       branchActiveIdx,
     ]
@@ -428,64 +546,228 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
     setFlipped(km.color === 'b');
   };
 
+  const handleLoadPastedPgn = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPgnPasteError(null);
+    try {
+      const parsed = parsePgnOrFen(pgnPasteText);
+      loadIntoReview({
+        id: `pgn-${Date.now()}`,
+        title: parsed.headers.Event || 'Partida importada (PGN / FEN)',
+        whiteName: parsed.headers.White || 'Blancas',
+        whiteRating: parsed.headers.WhiteElo ? Number(parsed.headers.WhiteElo) : null,
+        blackName: parsed.headers.Black || 'Negras',
+        blackRating: parsed.headers.BlackElo ? Number(parsed.headers.BlackElo) : null,
+        initialFen: parsed.initialFen,
+        entries: parsed.entries,
+        sourceLabel: 'PGN / FEN',
+      });
+    } catch (err) {
+      setPgnPasteError(err instanceof Error ? err.message : 'Formato PGN o FEN no válido.');
+    }
+  };
+
   return (
-    <div className="w-full max-w-6xl mx-auto px-2 sm:px-6 pt-2 pb-10">
+    <div className="w-full max-w-6xl mx-auto px-2 sm:px-6 pt-3 pb-10 animate-view-enter">
       {/* Top Sub-Navigation inside Analizar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-1 p-1 glass-card rounded-xl">
-          {(
-            [
-              { id: 'importar', label: 'Chess.com / Lichess', icon: Globe },
-              { id: 'revision', label: 'Revisión Profunda', icon: Microscope },
-              { id: 'editor', label: 'Editor FEN / PGN', icon: PencilRuler },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const active = subTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSubTab(t.id)}
-                className={`min-h-[38px] px-2.5 sm:px-3.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#10B981] text-[#0F1115] font-semibold'
-                    : 'text-[#CBD5E1] hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+      {subTab !== 'hub' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto thin-scrollbar">
+            <button
+              type="button"
+              onClick={() => setSubTab('hub')}
+              className="min-h-[38px] px-3 rounded-xl glass-card text-xs font-semibold text-[#CBD5E1] hover:text-white flex items-center gap-1.5 btn-micro shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Herramientas</span>
+            </button>
+
+            <div className="flex items-center gap-1 p-1 glass-card rounded-xl">
+              {(
+                [
+                  { id: 'importar', label: 'PGN / Plataformas', icon: Globe },
+                  { id: 'revision', label: 'Revisión', icon: Microscope },
+                  { id: 'editor', label: 'Editor', icon: PencilRuler },
+                  { id: 'historial', label: 'Historial', icon: History },
+                ] as const
+              ).map((t) => {
+                const Icon = t.icon;
+                const active = subTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => (t.id === 'historial' ? openSavedHistory() : setSubTab(t.id))}
+                    className={`min-h-[36px] px-2.5 sm:px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#10B981] text-[#0F1115] font-semibold'
+                        : 'text-[#CBD5E1] hover:text-white hover:bg-white/5'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {subTab === 'revision' && (
+            <button
+              type="button"
+              onClick={() =>
+                exportAnalysisToPdf({
+                  title: sessionTitle,
+                  whiteName: whitePlayer.name,
+                  whiteRating: whitePlayer.rating,
+                  blackName: blackPlayer.name,
+                  blackRating: blackPlayer.rating,
+                  accuracy,
+                  entries: mainEntries,
+                  keyMoments,
+                })
+              }
+              className="min-h-[38px] px-3 rounded-xl bg-[#D4AF37]/20 hover:bg-[#D4AF37]/30 border border-[#D4AF37]/60 text-[#D4AF37] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap btn-micro"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Exportar PDF</span>
+            </button>
+          )}
         </div>
+      )}
 
-        {subTab === 'revision' && (
-          <button
-            type="button"
-            onClick={() =>
-              exportAnalysisToPdf({
-                title: sessionTitle,
-                whiteName: whitePlayer.name,
-                whiteRating: whitePlayer.rating,
-                blackName: blackPlayer.name,
-                blackRating: blackPlayer.rating,
-                accuracy,
-                entries: mainEntries,
-                keyMoments,
-              })
-            }
-            className="min-h-[38px] px-3 rounded-xl bg-[#D4AF37]/20 hover:bg-[#D4AF37]/30 border border-[#D4AF37]/60 text-[#D4AF37] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Exportar PDF</span>
-          </button>
-        )}
-      </div>
+      {/* HUB DE ACCESOS DIRECTOS DE ANALIZAR */}
+      {subTab === 'hub' && (
+        <div className="space-y-4">
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+              Analizar
+            </h1>
+            <p className="text-xs sm:text-sm text-[#94A3B8] mt-1">
+              Herramientas técnicas con Stockfish offline, importación de partidas y exportación editorial PDF.
+            </p>
+          </div>
 
-      {/* SUB-TAB 1: CHESS.COM & LICHESS IMPORTER */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <button
+              type="button"
+              onClick={() => setSubTab('importar')}
+              className="premium-card-interactive rounded-2xl p-5 text-left flex flex-col justify-between gap-4"
+            >
+              <div className="w-11 h-11 rounded-2xl bg-[#10B981]/15 border border-[#10B981]/40 flex items-center justify-center text-[#10B981]">
+                <ClipboardPaste className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-[#10B981]">
+                  Chess.com · Lichess · Texto PGN/FEN
+                </p>
+                <h2 className="font-display text-lg font-bold text-white mt-0.5">
+                  Pegar PGN o FEN
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
+                  Pega una partida o busca cualquier usuario de Chess.com y Lichess al instante.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubTab('editor')}
+              className="premium-card-interactive rounded-2xl p-5 text-left flex flex-col justify-between gap-4"
+            >
+              <div className="w-11 h-11 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37]">
+                <PencilRuler className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-[#D4AF37]">
+                  Editor libre de tablero
+                </p>
+                <h2 className="font-display text-lg font-bold text-white mt-0.5">
+                  Configurar Posición
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
+                  Coloca o quita piezas libremente, define el turno y analiza o juega desde ahí.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={startSelfPlayAnalysis}
+              className="premium-card-interactive rounded-2xl p-5 text-left flex flex-col justify-between gap-4"
+            >
+              <div className="w-11 h-11 rounded-2xl bg-[#60A5FA]/15 border border-[#60A5FA]/40 flex items-center justify-center text-[#60A5FA]">
+                <PlusCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-[#60A5FA]">
+                  Jugar contra sí mismo · Stockfish en vivo
+                </p>
+                <h2 className="font-display text-lg font-bold text-white mt-0.5">
+                  Nuevo Análisis
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
+                  Mueve ambos bandos viendo en tiempo real la barra de evaluación y signos !!, ⭐, ?!, ?, ✖️, 🏆, ??.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={openSavedHistory}
+              className="premium-card-interactive rounded-2xl p-5 text-left flex flex-col justify-between gap-4"
+            >
+              <div className="w-11 h-11 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37]">
+                <History className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-[#D4AF37]">
+                  Partidas guardadas · Exportador PDF
+                </p>
+                <h2 className="font-display text-lg font-bold text-white mt-0.5">
+                  Historial de Juego
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
+                  Revisa tus partidas jugadas o analizadas y descarga informes técnicos en PDF.
+                </p>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 1: PEGAR PGN/FEN + CHESS.COM & LICHESS IMPORTER */}
       {subTab === 'importar' && (
         <div className="space-y-4">
+          <form
+            onSubmit={handleLoadPastedPgn}
+            className="premium-card rounded-2xl p-3.5 sm:p-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+                <ClipboardPaste className="w-4 h-4 text-[#10B981]" />
+                <span>Pegar PGN o FEN directo</span>
+              </h2>
+              <button
+                type="submit"
+                disabled={!pgnPasteText.trim()}
+                className="min-h-[34px] px-3 rounded-xl bg-[#10B981] hover:bg-[#0EA572] disabled:opacity-45 text-[#0F1115] font-semibold text-xs btn-micro"
+              >
+                Analizar texto
+              </button>
+            </div>
+            <textarea
+              value={pgnPasteText}
+              onChange={(e) => setPgnPasteText(e.target.value)}
+              rows={3}
+              placeholder="Pega aquí un PGN completo (ej. 1. e4 e5 2. Nf3 Nc6...) o una cadena FEN..."
+              className="w-full p-3 rounded-xl bg-[#0F1115]/85 border border-[#2A2F3D] text-xs font-mono-tabular text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
+            />
+            {pgnPasteError && (
+              <p className="text-xs text-red-400">{pgnPasteError}</p>
+            )}
+          </form>
+
           <form
             onSubmit={handleSearchPlayer}
             className="glass-card rounded-2xl p-3.5 sm:p-4 space-y-3"
@@ -493,7 +775,7 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h1 className="font-display text-lg font-bold text-white">
-                  Importar partidas reales
+                  Buscador de Chess.com y Lichess
                 </h1>
                 <p className="text-xs text-[#94A3B8]">
                   Consulta perfiles públicos de Chess.com o Lichess.org sin iniciar sesión.
@@ -736,6 +1018,11 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
                   {blackPlayer.rating ? ` (${blackPlayer.rating})` : ''}
                 </p>
                 <p className="text-[11px] text-[#94A3B8] truncate">{sessionTitle}</p>
+                {selfPlayMode && (
+                  <p className="text-[10px] text-[#60A5FA] font-medium mt-0.5">
+                    Autoanálisis en vivo · Mueve ambos bandos para ver !!, ⭐, ?!, ?, ✖️, 🏆 y ??
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -831,8 +1118,8 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
                         }
                       : null
                   }
-                  arrowMode={false}
-                  activeArrowColor="green"
+                  arrowMode={arrowMode}
+                  activeArrowColor={activeArrowColor}
                   arrows={arrows}
                   highlights={highlights}
                   premove={null}
@@ -855,10 +1142,54 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
                   onClearDrawings={() => {
                     setArrows([]);
                     setHighlights([]);
+                    setHintMessage(null);
                   }}
                 />
               </div>
             </div>
+
+            {/* Herramientas de Flechas (siempre accesibles en Análisis) + Voltear + Pista */}
+            <BoardToolsBar
+              arrowMode={arrowMode}
+              onToggleArrowMode={() => setArrowMode((a) => !a)}
+              activeColor={activeArrowColor}
+              onSelectColor={setActiveArrowColor}
+              alwaysShowColors
+              hasDrawings={arrows.length > 0 || highlights.length > 0}
+              onClearDrawings={() => {
+                setArrows([]);
+                setHighlights([]);
+                setHintMessage(null);
+              }}
+              onFlipBoard={() => setFlipped((f) => !f)}
+              showHintButton
+              hintLoading={hintLoading}
+              onRequestHint={async () => {
+                setHintLoading(true);
+                try {
+                  const res = await chessEngine.analyzePosition(displayedFen, {
+                    depth: 12,
+                    movetimeMs: 420,
+                    skillLevel: 20,
+                  });
+                  const uci = res.bestMove;
+                  if (uci && uci.length >= 4) {
+                    const from = uci.slice(0, 2) as Square;
+                    const to = uci.slice(2, 4) as Square;
+                    setArrows((prev) => [
+                      ...prev.filter((a) => a.color !== 'blue'),
+                      { from, to, color: 'blue' },
+                    ]);
+                    setHintMessage(
+                      `El Entrenador sugiere ${from} → ${to} (flecha azul en el tablero).`
+                    );
+                  }
+                } finally {
+                  setHintLoading(false);
+                }
+              }}
+              hintMessage={hintMessage}
+            />
 
             {/* Coach Explanation */}
             <CoachPanel
@@ -976,26 +1307,36 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="rounded-xl bg-[#0F1115]/80 border border-[#2A2F3D] p-2.5">
-                  <p className="text-[11px] text-[#94A3B8]">Blancas</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] text-[#94A3B8]">Blancas</p>
+                    <span className="font-mono-tabular text-[11px] font-semibold text-[#D4AF37]">
+                      Elo est. {accuracy.performanceElo.white}
+                    </span>
+                  </div>
                   <p className="font-mono-tabular text-xl font-bold text-white">
-                    {accuracy.whiteOverall}%
+                    {accuracy.whiteOverall.toFixed(1)}%
                   </p>
                   <p className="font-mono-tabular text-[10px] text-[#94A3B8] mt-1">
-                    Ap {accuracy.phases.opening.white ?? '—'}% · MJ{' '}
-                    {accuracy.phases.middlegame.white ?? '—'}% · Fin{' '}
-                    {accuracy.phases.endgame.white ?? '—'}%
+                    Ap {accuracy.phases.opening.white !== null ? accuracy.phases.opening.white.toFixed(1) : '—'}% · MJ{' '}
+                    {accuracy.phases.middlegame.white !== null ? accuracy.phases.middlegame.white.toFixed(1) : '—'}% · Fin{' '}
+                    {accuracy.phases.endgame.white !== null ? accuracy.phases.endgame.white.toFixed(1) : '—'}%
                   </p>
                 </div>
 
                 <div className="rounded-xl bg-[#0F1115]/80 border border-[#2A2F3D] p-2.5">
-                  <p className="text-[11px] text-[#94A3B8]">Negras</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] text-[#94A3B8]">Negras</p>
+                    <span className="font-mono-tabular text-[11px] font-semibold text-[#10B981]">
+                      Elo est. {accuracy.performanceElo.black}
+                    </span>
+                  </div>
                   <p className="font-mono-tabular text-xl font-bold text-white">
-                    {accuracy.blackOverall}%
+                    {accuracy.blackOverall.toFixed(1)}%
                   </p>
                   <p className="font-mono-tabular text-[10px] text-[#94A3B8] mt-1">
-                    Ap {accuracy.phases.opening.black ?? '—'}% · MJ{' '}
-                    {accuracy.phases.middlegame.black ?? '—'}% · Fin{' '}
-                    {accuracy.phases.endgame.black ?? '—'}%
+                    Ap {accuracy.phases.opening.black !== null ? accuracy.phases.opening.black.toFixed(1) : '—'}% · MJ{' '}
+                    {accuracy.phases.middlegame.black !== null ? accuracy.phases.middlegame.black.toFixed(1) : '—'}% · Fin{' '}
+                    {accuracy.phases.endgame.black !== null ? accuracy.phases.endgame.black.toFixed(1) : '—'}%
                   </p>
                 </div>
               </div>
@@ -1037,6 +1378,152 @@ export const AnalyzeView: React.FC<AnalyzeViewProps> = ({
           onAnalyzePosition={loadIntoReview}
           onPlayFromFen={onPlayFromFen}
         />
+      )}
+
+      {/* SUB-TAB 4: HISTORIAL DE JUEGO */}
+      {subTab === 'historial' && (
+        <div className="space-y-3">
+          <div className="premium-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <History className="w-4 h-4 text-[#D4AF37]" />
+                <span>Historial de Juego</span>
+              </h2>
+              <p className="text-xs text-[#94A3B8] mt-0.5">
+                Partidas jugadas y analizadas con acceso directo a Revisión y Exportador PDF.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openSavedHistory}
+              disabled={loadingHistory}
+              className="min-h-[36px] px-3 rounded-xl bg-[#0F1115]/80 border border-[#2A2F3D] text-xs font-medium text-[#CBD5E1] hover:text-white flex items-center gap-1.5 btn-micro"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${loadingHistory ? 'animate-spin' : ''}`} />
+              <span>Actualizar</span>
+            </button>
+          </div>
+
+          {loadingHistory ? (
+            <div className="premium-card rounded-2xl p-8 flex items-center justify-center gap-2 text-xs text-[#94A3B8]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#10B981]" />
+              <span>Cargando historial de partidas...</span>
+            </div>
+          ) : savedHistory.length === 0 ? (
+            <div className="premium-card rounded-2xl p-6 text-center space-y-2">
+              <p className="text-sm font-medium text-white">Aún no hay partidas guardadas</p>
+              <p className="text-xs text-[#94A3B8] max-w-md mx-auto">
+                Completa una partida en la pestaña Jugar o evalúa una partida importada para conservarla aquí y exportarla a PDF.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5">
+              {savedHistory.map((rec) => {
+                const dateLabel = (() => {
+                  try {
+                    return new Date(rec.createdAt).toLocaleDateString('es-ES', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    });
+                  } catch {
+                    return rec.createdAt;
+                  }
+                })();
+
+                return (
+                  <div
+                    key={rec.id}
+                    className="premium-card rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-mono-tabular font-semibold text-[#D4AF37]">
+                          {rec.result || '*'}
+                        </span>
+                        <span className="text-[#64748B]">·</span>
+                        <span className="text-[#94A3B8]">{dateLabel}</span>
+                        {typeof rec.accuracyWhite === 'number' &&
+                          typeof rec.accuracyBlack === 'number' && (
+                            <>
+                              <span className="text-[#64748B]">·</span>
+                              <span className="font-mono-tabular text-[#10B981]">
+                                Precisión {rec.accuracyWhite}% / {rec.accuracyBlack}%
+                              </span>
+                            </>
+                          )}
+                        {rec.mistakes.length > 0 && (
+                          <>
+                            <span className="text-[#64748B]">·</span>
+                            <span className="text-[#FB923C]">
+                              {rec.mistakes.length} errores tácticos
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      <p className="text-sm font-semibold text-white truncate">{rec.title}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          loadIntoReview({
+                            id: rec.id,
+                            title: rec.title,
+                            whiteName: 'Blancas',
+                            whiteRating: null,
+                            blackName: 'Negras',
+                            blackRating: null,
+                            pgn: rec.pgn,
+                            sourceLabel: 'Historial',
+                          })
+                        }
+                        className="min-h-[38px] px-3 rounded-xl bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/50 text-[#10B981] text-xs font-semibold flex items-center gap-1.5 btn-micro"
+                      >
+                        <Microscope className="w-3.5 h-3.5" />
+                        <span>Abrir Revisión</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const parsed = parsePgnOrFen(rec.pgn);
+                          const wElo = parsed.headers.WhiteElo
+                            ? Number(parsed.headers.WhiteElo)
+                            : null;
+                          const bElo = parsed.headers.BlackElo
+                            ? Number(parsed.headers.BlackElo)
+                            : null;
+                          const acc = computeAccuracyBreakdown(parsed.entries, {
+                            whiteRating: wElo,
+                            blackRating: bElo,
+                          });
+                          const kms = extractKeyMoments(parsed.initialFen, parsed.entries);
+                          exportAnalysisToPdf({
+                            title: rec.title,
+                            whiteName: parsed.headers.White || 'Blancas',
+                            whiteRating: wElo,
+                            blackName: parsed.headers.Black || 'Negras',
+                            blackRating: bElo,
+                            accuracy: acc,
+                            entries: parsed.entries,
+                            keyMoments: kms,
+                          });
+                        }}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#D4AF37]/15 hover:bg-[#D4AF37]/25 border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-semibold flex items-center gap-1.5 btn-micro"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>PDF</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

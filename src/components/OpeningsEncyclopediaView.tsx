@@ -28,19 +28,27 @@ const ECO_CATEGORIES: { id: 'Todas' | EcoCategory; label: string }[] = [
 ];
 
 interface OpeningsEncyclopediaViewProps {
+  autoStartFirst?: boolean;
   onOpeningCompleted?: (openingId: string) => void;
 }
 
 export const OpeningsEncyclopediaView: React.FC<OpeningsEncyclopediaViewProps> = ({
+  autoStartFirst = false,
   onOpeningCompleted,
 }) => {
   const [category, setCategory] = useState<'Todas' | EcoCategory>('Todas');
-  const [selectedOpening, setSelectedOpening] = useState<OpeningEncyclopediaEntry | null>(null);
+  const [selectedOpening, setSelectedOpening] = useState<OpeningEncyclopediaEntry | null>(() =>
+    autoStartFirst ? OPENINGS_ENCYCLOPEDIA[0] : null
+  );
   const [practiceSide, setPracticeSide] = useState<Color>('w');
   const [stepIndex, setStepIndex] = useState<number>(0);
   const [boardFen, setBoardFen] = useState<string>(() => new Chess().fen());
   const [lastMove, setLastMove] = useState<{ from: Square; to: Square } | null>(null);
-  const [coachMessage, setCoachMessage] = useState<string>('');
+  const [coachMessage, setCoachMessage] = useState<string>(() =>
+    autoStartFirst
+      ? `Practicando ${OPENINGS_ENCYCLOPEDIA[0].name} (${OPENINGS_ENCYCLOPEDIA[0].eco}). ${OPENINGS_ENCYCLOPEDIA[0].summary}`
+      : ''
+  );
   const [coachTone, setCoachTone] = useState<'neutral' | 'success' | 'warn'>('neutral');
   const [hintArrows, setHintArrows] = useState<TacticalArrow[]>([]);
   const [completed, setCompleted] = useState<boolean>(false);

@@ -185,3 +185,249 @@
   animation: proMedalFloat 3.2s ease-in-out infinite;
 }
 
+/* Apple / Chess.com Premium Surface Depth & Micro-Interactions */
+.premium-card {
+  background: linear-gradient(155deg, rgba(28, 33, 44, 0.92) 0%, rgba(18, 21, 29, 0.94) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid #2A2F3D;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 12px 30px -14px rgba(0, 0, 0, 0.65);
+}
+
+.premium-card-interactive {
+  background: linear-gradient(155deg, rgba(28, 33, 44, 0.92) 0%, rgba(18, 21, 29, 0.94) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid #2A2F3D;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 24px -12px rgba(0, 0, 0, 0.65);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.premium-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: #3D455A;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 16px 32px -14px rgba(0, 0, 0, 0.78);
+}
+
+.premium-card-interactive:active {
+  transform: scale(0.985);
+}
+
+.btn-micro {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    opacity 150ms ease;
+}
+
+.btn-micro:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.btn-micro:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Smooth View / Screen / Tab Slide + Fade */
+@keyframes viewEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-view-enter {
+  animation: viewEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Golden King SVG Splash Animation */
+@keyframes kingDraw {
+  0% {
+    stroke-dashoffset: 480;
+    fill-opacity: 0;
+  }
+  70% {
+    stroke-dashoffset: 0;
+    fill-opacity: 0.12;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    fill-opacity: 0.25;
+  }
+}
+
+.king-splash-path {
+  stroke-dasharray: 480;
+  stroke-dashoffset: 480;
+  animation: kingDraw 1.65s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+}
+
+/* Floating Envelope Background Animation for Email Sign-In */
+@keyframes envelopeFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+    opacity: 0.16;
+  }
+  50% {
+    transform: translate3d(8px, -14px, 0) rotate(3deg);
+    opacity: 0.28;
+  }
+}
+
+.animate-envelope-float {
+  animation: envelopeFloat 5.5s ease-in-out infinite;
+}
+
+/* Soft Waving Flag Animation */
+@keyframes flagWave {
+  0%, 100% {
+    transform: perspective(120px) rotateY(-6deg) skewY(-1.5deg);
+  }
+  50% {
+    transform: perspective(120px) rotateY(8deg) skewY(1.8deg);
+  }
+}
+
+.animate-flag-wave {
+  transform-origin: left center;
+  animation: flagWave 2.8s ease-in-out infinite;
+}
+
+/* PRO Avatar Frame Animations */
+@keyframes proSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes proPulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.55), 0 0 14px rgba(16, 185, 129, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.9), 0 0 24px rgba(16, 185, 129, 0.78);
+  }
+}
+
+@keyframes proElectricPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.75), 0 0 14px rgba(56, 189, 248, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.95), 0 0 22px rgba(245, 158, 11, 0.8);
+  }
+}
+
+.frame-corona-dorada {
+  background: conic-gradient(from 0deg, #D4AF37, #FDE68A, #926F1B, #FDE68A, #D4AF37);
+  animation: proSpinSlow 6s linear infinite;
+}
+
+.frame-fuego-esmeralda {
+  background: conic-gradient(from 0deg, #10B981, #34D399, #065F46, #6EE7B7, #10B981);
+  animation: proPulseGlow 2.4s ease-in-out infinite;
+}
+
+.frame-maestro-clasico {
+  background: conic-gradient(from 45deg, #CBD5E1, #D4AF37, #64748B, #FDE68A, #CBD5E1);
+  animation: proSpinSlow 9s linear infinite;
+}
+
+.frame-cristal-real {
+  background: conic-gradient(from 0deg, #38BDF8, #E0F2FE, #0284C7, #7DD3FC, #38BDF8);
+  animation: proSpinSlow 5.5s linear infinite;
+}
+
+.frame-relampago-tactico {
+  background: conic-gradient(from 0deg, #F59E0B, #22D3EE, #FDE047, #0EA5E9, #F59E0B);
+  animation: proElectricPulse 2s ease-in-out infinite;
+}
+
+.frame-leyenda-anual {
+  background: conic-gradient(from 0deg, #D4AF37, #10B981, #FDE68A, #38BDF8, #D4AF37);
+  animation: proSpinSlow 4.2s linear infinite;
+}
+
+/* PRO Public Name Effects */
+.name-effect-gold {
+  background: linear-gradient(90deg, #FDE68A 0%, #D4AF37 35%, #FFFBEB 55%, #B4831D 80%, #FDE68A 100%);
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: proShimmerMove 3.8s linear infinite;
+}
+
+.name-effect-emerald {
+  background: linear-gradient(90deg, #ECFDF5 0%, #34D399 42%, #10B981 68%, #ECFDF5 100%);
+  background-size: 210% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: proShimmerMove 4.2s ease-in-out infinite;
+}
+
+.name-effect-aura {
+  color: #F8FAFC;
+  text-shadow: 0 0 12px rgba(212, 175, 55, 0.55), 0 0 22px rgba(16, 185, 129, 0.38);
+}
+
+/* Entrada Triunfal en Partida */
+@keyframes triumphEntrance {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+    box-shadow: 0 0 0 0 rgba(212, 175, 55, 0);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(0) scale(1.015);
+    box-shadow: 0 0 24px 2px rgba(212, 175, 55, 0.36);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    box-shadow: 0 0 0 0 rgba(212, 175, 55, 0);
+  }
+}
+
+.animate-triumph-entrance {
+  animation: triumphEntrance 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-view-enter,
+  .king-splash-path,
+  .animate-envelope-float,
+  .pro-name-shimmer,
+  .pro-medal-glow,
+  .animate-flag-wave,
+  .frame-corona-dorada,
+  .frame-fuego-esmeralda,
+  .frame-maestro-clasico,
+  .frame-cristal-real,
+  .frame-relampago-tactico,
+  .frame-leyenda-anual,
+  .name-effect-gold,
+  .name-effect-emerald,
+  .animate-triumph-entrance {
+    animation: none !important;
+  }
+}
+
+

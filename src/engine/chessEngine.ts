@@ -1,6 +1,12 @@
-import { Chess } from 'chess.js';
+import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import type { EvaluationResult } from '../types/chess';
-import { runAlphaBetaSearch } from './alphaBetaEngine';
+import {
+  buildOpeningTracker,
+  evaluateMoveDisciplinePenalty,
+  evaluateStaticWhite,
+  normalizeFen4,
+  runAlphaBetaSearch,
+} from './alphaBetaEngine';
 
 const STOCKFISH_CDN_URL =
   'https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js';
@@ -15,14 +21,54 @@ export interface EngineAnalysisResult {
   source: 'stockfish' | 'alphabeta';
 }
 
+export interface AnalyzePositionOptions {
+  depth?: number;
+  movetimeMs?: number;
+  skillLevel?: number;
+  positionHistory?: string[];
+  startFen?: string;
+  movesUciHistory?: string[];
+  championElo?: number;
+}
+
 interface PendingJob {
   resolve: (res: EngineAnalysisResult) => void;
   fen: string;
   turn: 'w' | 'b';
   depthTarget: number;
+  skillLevel: number;
+  options: AnalyzePositionOptions;
   timeoutId: number;
   pvScores: Map<number, { cp: number; mate: number | null; depth: number }>;
   bestMove: string;
+}
+
+function buildStockfishPositionCommand(
+  fen: string,
+  startFen?: string,
+  movesUciHistory?: string[]
+): string {
+  if (!startFen || !movesUciHistory || movesUciHistory.length === 0) {
+    return `position fen ${fen}`;
+  }
+  try {
+    const verify = new Chess(startFen);
+    for (const uci of movesUciHistory) {
+      const from = uci.slice(0, 2) as Square;
+      const to = uci.slice(2, 4) as Square;
+      const promotion =
+        uci.length >= 5 ? (uci[4] as Exclude<PieceSymbol, 'k' | 'p'>) : undefined;
+      if (!verify.move({ from, to, promotion })) {
+        return `position fen ${fen}`;
+      }
+    }
+    if (normalizeFen4(verify.fen()) === normalizeFen4(fen)) {
+      return `position fen ${startFen} moves ${movesUciHistory.join(' ')}`;
+    }
+  } catch {
+    // Fallback safely to standalone FEN
+  }
+  return `position fen ${fen}`;
 }
 
 class ChessEngineManager {
@@ -130,6 +176,7 @@ class ChessEngineManager {
             this.worker = worker;
             this.status = 'ready';
             worker.postMessage('setoption name MultiPV value 2');
+            worker.postMessage('setoption name Contempt value 24');
             worker.postMessage('isready');
             resolve(true);
             return;
@@ -145,6 +192,76 @@ class ChessEngineManager {
     });
 
     return this.initPromise;
+  }
+
+  private applyAntiRepetitionGuard(
+    job: PendingJob,
+    rawResult: EngineAnalysisResult
+  ): EngineAnalysisResult {
+    const { positionHistory, movesUciHistory } = job.options;
+    if (!rawResult.bestMove || (!positionHistory?.length && !movesUciHistory?.length)) {
+      return rawResult;
+    }
+
+    try {
+      const chessBefore = new Chess(job.fen);
+      const from = rawResult.bestMove.slice(0, 2) as Square;
+      const to = rawResult.bestMove.slice(2, 4) as Square;
+      const promotion =
+        rawResult.bestMove.length >= 5
+          ? (rawResult.bestMove[4] as Exclude<PieceSymbol, 'k' | 'p'>)
+          : undefined;
+      const mv = chessBefore.move({ from, to, promotion });
+      if (!mv) return rawResult;
+
+      const afterFen = chessBefore.fen();
+      chessBefore.undo();
+
+      const positionCounts = new Map<string, number>();
+      if (positionHistory) {
+        for (const key of positionHistory) {
+          const k = normalizeFen4(key);
+          positionCounts.set(k, (positionCounts.get(k) ?? 0) + 1);
+        }
+      }
+
+      const sign = job.turn === 'w' ? 1 : -1;
+      const advantageMover = rawResult.evalCp * sign;
+      const tracker = buildOpeningTracker(chessBefore, movesUciHistory);
+      const penalty = evaluateMoveDisciplinePenalty(
+        chessBefore,
+        mv,
+        afterFen,
+        advantageMover,
+        positionCounts,
+        tracker
+      );
+
+      // Only override Stockfish when it chose an unnecessary repetition, reversal, or unprovoked double-move
+      if (penalty <= -110 && advantageMover >= -130) {
+        const alt = runAlphaBetaSearch(
+          job.fen,
+          job.skillLevel >= 18 ? 5 : 4,
+          650,
+          job.skillLevel,
+          { positionHistory, movesUciHistory }
+        );
+        if (alt.bestMove && alt.bestMove !== rawResult.bestMove) {
+          const altAdvantageMover = alt.evalCp * sign;
+          // Accept disciplined move as long as it doesn't blunder away the position
+          if (advantageMover - altAdvantageMover <= 95 || altAdvantageMover >= -50) {
+            return {
+              ...rawResult,
+              bestMove: alt.bestMove,
+              evalCp: Math.abs(rawResult.evalCp) > 0 ? rawResult.evalCp : alt.evalCp,
+            };
+          }
+        }
+      }
+    } catch {
+      // Keep original engine move on unexpected parsing edge case
+    }
+    return rawResult;
   }
 
   private handleWorkerLine(line: string): void {
@@ -182,14 +299,15 @@ class ChessEngineManager {
       const pv2 = job.pvScores.get(2);
 
       this.currentJob = null;
-      job.resolve({
+      const result = this.applyAntiRepetitionGuard(job, {
         bestMove: move,
-        evalCp: pv1?.cp ?? 0,
+        evalCp: pv1?.cp ?? evaluateStaticWhite(new Chess(job.fen)),
         secondBestEvalCp: pv2?.cp ?? null,
         mateIn: pv1?.mate ?? null,
         depth: pv1?.depth ?? job.depthTarget,
         source: 'stockfish',
       });
+      job.resolve(result);
     }
   }
 
@@ -198,7 +316,16 @@ class ChessEngineManager {
     if (!job) return;
     window.clearTimeout(job.timeoutId);
     this.currentJob = null;
-    const fb = runAlphaBetaSearch(job.fen, 3, 500, 20);
+    const fb = runAlphaBetaSearch(
+      job.fen,
+      job.skillLevel >= 18 ? 5 : 4,
+      650,
+      job.skillLevel,
+      {
+        positionHistory: job.options.positionHistory,
+        movesUciHistory: job.options.movesUciHistory,
+      }
+    );
     job.resolve({
       bestMove: fb.bestMove,
       evalCp: fb.evalCp,
@@ -211,7 +338,7 @@ class ChessEngineManager {
 
   public analyzePosition(
     fen: string,
-    options: { depth?: number; movetimeMs?: number; skillLevel?: number } = {}
+    options: AnalyzePositionOptions = {}
   ): Promise<EngineAnalysisResult> {
     const run = async (): Promise<EngineAnalysisResult> => {
       const chess = new Chess(fen);
@@ -238,17 +365,29 @@ class ChessEngineManager {
       }
 
       const ready = await this.init();
-      const depth = options.depth ?? 10;
-      const movetimeMs = options.movetimeMs ?? 850;
-      const skillLevel = options.skillLevel ?? 20;
+      const rawSkill = options.skillLevel ?? 20;
+      // Enforce Stockfish Skill Level 20 & deep search for GM / max difficulty (2400 - 2882)
+      const isGrandmasterTier =
+        rawSkill >= 18 || (options.championElo !== undefined && options.championElo >= 2400 && rawSkill >= 17);
+      const skillLevel = isGrandmasterTier ? 20 : rawSkill;
+      const depth = isGrandmasterTier
+        ? Math.max(options.depth ?? 13, 13)
+        : options.depth ?? 10;
+      const movetimeMs = isGrandmasterTier
+        ? Math.max(options.movetimeMs ?? 1000, 950)
+        : options.movetimeMs ?? 850;
 
       if (!ready || !this.worker) {
-        const fb = runAlphaBetaSearch(
-          fen,
-          Math.min(4, Math.max(2, Math.round(depth / 3))),
-          Math.min(800, movetimeMs),
-          skillLevel
-        );
+        const abDepth = isGrandmasterTier
+          ? 5
+          : Math.min(4, Math.max(2, Math.round(depth / 3)));
+        const abBudget = isGrandmasterTier
+          ? Math.max(950, Math.min(1250, movetimeMs))
+          : Math.min(800, movetimeMs);
+        const fb = runAlphaBetaSearch(fen, abDepth, abBudget, skillLevel, {
+          positionHistory: options.positionHistory,
+          movesUciHistory: options.movesUciHistory,
+        });
         return {
           bestMove: fb.bestMove,
           evalCp: fb.evalCp,
@@ -268,20 +407,28 @@ class ChessEngineManager {
               this.finishCurrentJobWithFallback();
             }
           }, 150);
-        }, movetimeMs + 900);
+        }, movetimeMs + 950);
 
         this.currentJob = {
           resolve,
           fen,
           turn: chess.turn(),
           depthTarget: depth,
+          skillLevel,
+          options,
           timeoutId,
           pvScores: new Map(),
           bestMove: '',
         };
 
+        const positionCmd = buildStockfishPositionCommand(
+          fen,
+          options.startFen,
+          options.movesUciHistory
+        );
+
         worker.postMessage(`setoption name Skill Level value ${skillLevel}`);
-        worker.postMessage(`position fen ${fen}`);
+        worker.postMessage(positionCmd);
         worker.postMessage(`go depth ${depth} movetime ${movetimeMs}`);
       });
     };
@@ -319,7 +466,7 @@ export function engineAnalysisToEvalResult(
       ? '0.0'
       : `${pawns > 0 ? '+' : '-'}${absPawns >= 10 ? absPawns.toFixed(0) : absPawns.toFixed(1)}`;
 
-  const rawWinProb = 50 + 50 * (2 / (1 + Math.exp(-0.004 * analysis.evalCp)) - 1);
+  const rawWinProb = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * analysis.evalCp)) - 1);
   const whitePercent = Math.max(4, Math.min(96, rawWinProb));
 
   return {

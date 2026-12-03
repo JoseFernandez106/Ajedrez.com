@@ -51,6 +51,10 @@ export interface AnalysisLoadPayload {
 export interface AccuracyBreakdown {
   whiteOverall: number;
   blackOverall: number;
+  performanceElo: {
+    white: number;
+    black: number;
+  };
   phases: {
     opening: { white: number | null; black: number | null };
     middlegame: { white: number | null; black: number | null };

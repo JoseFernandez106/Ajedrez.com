@@ -1,27 +1,60 @@
 import React from 'react';
 import type { Color, PieceSymbol } from 'chess.js';
+import type { PieceStyleId } from '../types/chess';
+import { useBoardPreferences } from '../utils/boardPreferences';
 
 interface ChessPieceProps {
   type: PieceSymbol;
   color: Color;
+  styleOverride?: PieceStyleId;
   className?: string;
 }
 
 /**
- * High-contrast Tournament / Neo SVG chess pieces with crisp drop shadows
- * and layered bevels so both light and dark pieces read cleanly on mobile.
+ * High-contrast Tournament / Neo / Classic / Minimal SVG chess pieces
+ * so both light and dark pieces read cleanly on mobile.
  */
 export const ChessPiece: React.FC<ChessPieceProps> = ({
   type,
   color,
+  styleOverride,
   className = 'w-full h-full',
 }) => {
+  const [prefs] = useBoardPreferences();
+  const activeStyle = styleOverride ?? prefs.pieceStyle;
   const isWhite = color === 'w';
-  const fillMain = isWhite ? '#FFFFFF' : '#1E232D';
-  const fillShadow = isWhite ? '#DCE3EC' : '#12161D';
-  const stroke = isWhite ? '#141820' : '#0A0C10';
-  const highlight = isWhite ? '#FFFFFF' : '#94A3B8';
-  const detail = isWhite ? '#2C3442' : '#CBD5E1';
+
+  let fillMain = isWhite ? '#FFFFFF' : '#1E232D';
+  let fillShadow = isWhite ? '#DCE3EC' : '#12161D';
+  let stroke = isWhite ? '#141820' : '#0A0C10';
+  let highlight = isWhite ? '#FFFFFF' : '#94A3B8';
+  let detail = isWhite ? '#2C3442' : '#CBD5E1';
+
+  if (activeStyle === 'classic') {
+    fillMain = isWhite ? '#F6EAD2' : '#2E1F16';
+    fillShadow = isWhite ? '#DEC59E' : '#1B110B';
+    stroke = isWhite ? '#3E2718' : '#0F0906';
+    highlight = isWhite ? '#FFF9EE' : '#B68F6D';
+    detail = isWhite ? '#5C3A21' : '#DFC39D';
+  } else if (activeStyle === 'minimal') {
+    fillMain = isWhite ? '#F8FAFC' : '#161A22';
+    fillShadow = fillMain;
+    stroke = isWhite ? '#0F172A' : '#E2E8F0';
+    highlight = isWhite ? '#FFFFFF' : '#64748B';
+    detail = isWhite ? '#334155' : '#94A3B8';
+  } else if (activeStyle === 'imperial-gold') {
+    fillMain = isWhite ? '#FBF6E9' : '#232732';
+    fillShadow = isWhite ? '#E5D3A3' : '#12151C';
+    stroke = isWhite ? '#7A5B1A' : '#D4AF37';
+    highlight = isWhite ? '#FFFDF7' : '#FDE68A';
+    detail = isWhite ? '#8A671F' : '#D4AF37';
+  } else if (activeStyle === 'obsidian-crystal') {
+    fillMain = isWhite ? '#E2F1FA' : '#11161E';
+    fillShadow = isWhite ? '#B4D6EA' : '#090C11';
+    stroke = isWhite ? '#1D4ED8' : '#38BDF8';
+    highlight = isWhite ? '#FFFFFF' : '#7DD3FC';
+    detail = isWhite ? '#0369A1' : '#38BDF8';
+  }
 
   switch (type) {
     case 'p':

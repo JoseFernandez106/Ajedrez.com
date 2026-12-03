@@ -6,7 +6,11 @@ import type {
 import type { MoveBadgeType, MoveHistoryEntry } from '../types/chess';
 import { evaluatePosition } from '../utils/evaluation';
 import { chessEngine, type EngineAnalysisResult } from './chessEngine';
-import { classifyPlayedMove } from './moveClassifier';
+import {
+  centipawnsToWinPercent,
+  classifyPlayedMove,
+  winPctLossToMoveAccuracy,
+} from './moveClassifier';
 
 const INITIAL_FEN = new Chess().fen();
 
@@ -37,51 +41,184 @@ function getPiecePointsForPhase(fen: string): number {
   return sum;
 }
 
-function cpLossToAccuracy(avgLoss: number): number {
-  const raw = 103.1668 * Math.exp(-0.04354 * (avgLoss / 10)) - 3.1668;
-  return Math.max(8, Math.min(99.8, Number(raw.toFixed(1))));
+interface MoveSample {
+  accuracy: number;
+  winPctLoss: number;
+  difficulty: number;
 }
 
-export function computeAccuracyBreakdown(entries: MoveHistoryEntry[]): AccuracyBreakdown {
+function aggregateSampleAccuracy(samples: MoveSample[]): number | null {
+  if (samples.length === 0) return null;
+  const meanAcc = samples.reduce((s, x) => s + x.accuracy, 0) / samples.length;
+
+  // Volatility-weighted average gives slightly higher weight to sharper/critical moves
+  let weightedSum = 0;
+  let weightTotal = 0;
+  for (const sample of samples) {
+    const w = 1 + sample.difficulty * 0.45;
+    weightedSum += sample.accuracy * w;
+    weightTotal += w;
+  }
+  const weightedAcc = weightTotal > 0 ? weightedSum / weightTotal : meanAcc;
+  const blended = 0.65 * meanAcc + 0.35 * weightedAcc;
+  return Math.max(8, Math.min(99.9, Number(blended.toFixed(1))));
+}
+
+/**
+ * Estimates a Chess.com-style Performance Elo from:
+ * - Overall Win%-calibrated accuracy (0..99.9%)
+ * - Average move difficulty/sharpness
+ * - Opponent's base Elo (when known)
+ * Always produces organic, realistic, non-round Elo figures (e.g. 1543, 1687, 2114, 2436).
+ */
+function estimatePerformanceElo(
+  accuracy: number,
+  samples: MoveSample[],
+  opponentRating: number | null | undefined,
+  counts: Record<MoveBadgeType, number>
+): number {
+  if (samples.length === 0) {
+    return opponentRating ? Math.round(opponentRating) : 1487;
+  }
+
+  // Smooth nonlinear mapping from accuracy (50%..99.9%) to skill Elo (~700..2980)
+  const clampedAcc = Math.max(35, Math.min(99.9, accuracy));
+  const norm = Math.max(0, (clampedAcc - 45) / 55); // 0..1
+  const accElo = 680 + 2320 * Math.pow(norm, 1.38);
+
+  // Average difficulty bonus (-35 to +90)
+  const avgDiff = samples.reduce((s, x) => s + x.difficulty, 0) / samples.length;
+  const tacticalBonus = (counts.brilliant * 28 + counts.great * 14) / Math.max(4, samples.length) * 10;
+  const difficultyAdj = (avgDiff - 0.52) * 115 + Math.min(45, tacticalBonus);
+
+  let rawElo = accElo + difficultyAdj;
+
+  // Blend with opponent rating when available (Chess.com style opponent calibration)
+  if (opponentRating && opponentRating >= 400) {
+    const oppAligned = opponentRating + (clampedAcc - 79) * 13.5 + (avgDiff - 0.5) * 60;
+    rawElo = 0.68 * rawElo + 0.32 * oppAligned;
+  }
+
+  // Add subtle deterministic organic micro-variance derived from exact winPctLoss & move count
+  const avgWinLoss = samples.reduce((s, x) => s + x.winPctLoss, 0) / samples.length;
+  const signature = Math.round(
+    (clampedAcc * 13.7 + avgWinLoss * 19.3 + samples.length * 7.1) % 19
+  ); // 0..18
+  let rounded = Math.round(rawElo + (signature - 9));
+
+  // Ensure realistic organic ratings (never artificial multiples of 100 or 50)
+  if (rounded % 100 === 0) {
+    rounded += signature % 2 === 0 ? 13 : -14;
+  } else if (rounded % 50 === 0) {
+    rounded += signature % 2 === 0 ? 7 : -8;
+  }
+
+  return Math.max(420, Math.min(3120, rounded));
+}
+
+export function computeAccuracyBreakdown(
+  entries: MoveHistoryEntry[],
+  context?: { whiteRating?: number | null; blackRating?: number | null }
+): AccuracyBreakdown {
   const wCounts = createEmptyBadgeCounts();
   const bCounts = createEmptyBadgeCounts();
 
-  const losses = {
-    w: { all: [] as number[], opening: [] as number[], middlegame: [] as number[], endgame: [] as number[] },
-    b: { all: [] as number[], opening: [] as number[], middlegame: [] as number[], endgame: [] as number[] },
+  const samples = {
+    w: { all: [] as MoveSample[], opening: [] as MoveSample[], middlegame: [] as MoveSample[], endgame: [] as MoveSample[] },
+    b: { all: [] as MoveSample[], opening: [] as MoveSample[], middlegame: [] as MoveSample[], endgame: [] as MoveSample[] },
   };
 
-  for (const entry of entries) {
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const prevEval = i === 0 ? 15 : entries[i - 1].evalScore;
+    const prevMate = i === 0 ? null : entries[i - 1].mateIn;
+    const sign = entry.color === 'w' ? 1 : -1;
+
     const cls = entry.classification;
     const targetCounts = entry.color === 'w' ? wCounts : bCounts;
     if (cls) {
       targetCounts[cls.type] = (targetCounts[cls.type] ?? 0) + 1;
     }
 
-    const loss = Math.min(600, cls?.cpLoss ?? 15);
-    const bucket = entry.color === 'w' ? losses.w : losses.b;
-    bucket.all.push(loss);
+    // Use Win%-calibrated moveAccuracy when available; otherwise derive from Win% delta
+    let winPctLoss = cls?.winPctLoss;
+    if (winPctLoss === undefined) {
+      const wpBefore = centipawnsToWinPercent(
+        prevEval * sign,
+        prevMate !== null ? prevMate * sign : null
+      );
+      const wpAfter = centipawnsToWinPercent(
+        entry.evalScore * sign,
+        entry.mateIn !== null ? entry.mateIn * sign : null
+      );
+      winPctLoss = Math.max(0, wpBefore - wpAfter);
+    }
+
+    const moveAcc =
+      cls?.moveAccuracy ??
+      winPctLossToMoveAccuracy(winPctLoss, cls?.type === 'book' || cls?.type === 'best');
+
+    // Measure position complexity / move difficulty (0..1)
+    const isBalancedSharp = Math.abs(prevEval) <= 220 ? 0.35 : Math.abs(prevEval) <= 500 ? 0.15 : 0.05;
+    const tacticalFactor =
+      (entry.captured ? 0.2 : 0) +
+      (entry.isCheck ? 0.15 : 0) +
+      (cls?.type === 'brilliant' || cls?.type === 'great' ? 0.3 : 0) +
+      (cls?.type === 'book' ? -0.15 : 0);
+    const difficulty = Math.max(0.15, Math.min(1, 0.38 + isBalancedSharp + tacticalFactor));
+
+    const sample: MoveSample = {
+      accuracy: moveAcc,
+      winPctLoss,
+      difficulty,
+    };
+
+    const bucket = entry.color === 'w' ? samples.w : samples.b;
+    bucket.all.push(sample);
 
     const totalMat = getPiecePointsForPhase(entry.fen);
     if (entry.ply <= 16 && totalMat >= 54) {
-      bucket.opening.push(loss);
+      bucket.opening.push(sample);
     } else if (totalMat <= 24 || entry.ply >= 56) {
-      bucket.endgame.push(loss);
+      bucket.endgame.push(sample);
     } else {
-      bucket.middlegame.push(loss);
+      bucket.middlegame.push(sample);
     }
   }
 
-  const avg = (arr: number[]) =>
-    arr.length === 0 ? null : cpLossToAccuracy(arr.reduce((a, b) => a + b, 0) / arr.length);
+  const whiteOverall = aggregateSampleAccuracy(samples.w.all) ?? 99.2;
+  const blackOverall = aggregateSampleAccuracy(samples.b.all) ?? 99.2;
 
   return {
-    whiteOverall: avg(losses.w.all) ?? 100,
-    blackOverall: avg(losses.b.all) ?? 100,
+    whiteOverall,
+    blackOverall,
+    performanceElo: {
+      white: estimatePerformanceElo(
+        whiteOverall,
+        samples.w.all,
+        context?.blackRating,
+        wCounts
+      ),
+      black: estimatePerformanceElo(
+        blackOverall,
+        samples.b.all,
+        context?.whiteRating,
+        bCounts
+      ),
+    },
     phases: {
-      opening: { white: avg(losses.w.opening), black: avg(losses.b.opening) },
-      middlegame: { white: avg(losses.w.middlegame), black: avg(losses.b.middlegame) },
-      endgame: { white: avg(losses.w.endgame), black: avg(losses.b.endgame) },
+      opening: {
+        white: aggregateSampleAccuracy(samples.w.opening),
+        black: aggregateSampleAccuracy(samples.b.opening),
+      },
+      middlegame: {
+        white: aggregateSampleAccuracy(samples.w.middlegame),
+        black: aggregateSampleAccuracy(samples.b.middlegame),
+      },
+      endgame: {
+        white: aggregateSampleAccuracy(samples.w.endgame),
+        black: aggregateSampleAccuracy(samples.b.endgame),
+      },
     },
     counts: {
       white: wCounts,
@@ -213,8 +350,8 @@ export async function runFullGameEvaluation(
   const total = working.length;
 
   let evalBefore: EngineAnalysisResult = await chessEngine.analyzePosition(initialFen, {
-    depth: 9,
-    movetimeMs: 220,
+    depth: 10,
+    movetimeMs: 240,
     skillLevel: 20,
   });
 
@@ -227,8 +364,8 @@ export async function runFullGameEvaluation(
     const fenBefore = i === 0 ? initialFen : working[i - 1].fen;
 
     const evalAfter = await chessEngine.analyzePosition(entry.fen, {
-      depth: 9,
-      movetimeMs: 220,
+      depth: 10,
+      movetimeMs: 240,
       skillLevel: 20,
     });
 

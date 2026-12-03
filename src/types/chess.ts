@@ -1,6 +1,6 @@
 import type { Color, PieceSymbol, Square } from 'chess.js';
 
-export type NavTab = 'jugar' | 'aprender' | 'analizar' | 'perfil';
+export type NavTab = 'jugar' | 'aprender' | 'analizar' | 'mas';
 
 export type WallpaperPresetId = 'carbon-mate' | 'pizarra-oscura' | 'madera-ebano' | 'custom';
 
@@ -10,7 +10,7 @@ export interface WallpaperConfig {
   overlayOpacity: number;
 }
 
-export type TimeControlId = '1+0' | '3+2' | '5+0' | '10+0' | 'unlimited';
+export type TimeControlId = '1+0' | '3+2' | '5+0' | '10+0' | '30+0' | 'unlimited';
 
 export interface TimeControlOption {
   id: TimeControlId;
@@ -20,7 +20,33 @@ export interface TimeControlOption {
   category: string;
 }
 
-export type ArrowColor = 'green' | 'red' | 'yellow';
+export type ArrowColor = 'green' | 'red' | 'blue' | 'yellow';
+
+export type BoardThemeId =
+  | 'slate-tourney'
+  | 'emerald-club'
+  | 'walnut-classic'
+  | 'midnight-ink'
+  | 'marmol-imperial'
+  | 'nogal-real'
+  | 'obsidiana-pro';
+
+export type PieceStyleId =
+  | 'neo'
+  | 'classic'
+  | 'minimal'
+  | 'imperial-gold'
+  | 'obsidian-crystal';
+
+export interface BoardVisualPreferences {
+  boardTheme: BoardThemeId;
+  pieceStyle: PieceStyleId;
+  showCoordinates: boolean;
+  highlightLastMove: boolean;
+  enlargeDraggedPiece: boolean;
+  animationsEnabled: boolean;
+  darkThemeAccent: 'emerald' | 'gold' | 'cobalt';
+}
 
 export interface TacticalArrow {
   from: Square;
@@ -58,6 +84,8 @@ export interface MoveClassification {
   label: string;
   explanation: string;
   cpLoss: number;
+  winPctLoss?: number;
+  moveAccuracy?: number;
 }
 
 export interface MoveHistoryEntry {
@@ -97,13 +125,14 @@ export type GameTermination =
   | { type: 'ongoing' }
   | { type: 'checkmate'; winner: Color }
   | { type: 'timeout'; winner: Color }
+  | { type: 'resignation'; winner: Color }
   | { type: 'stalemate' }
   | { type: 'insufficient' }
   | { type: 'threefold' }
   | { type: 'fifty-move' }
   | { type: 'draw' };
 
-export type ChampionCategory = 'champion' | 'legend';
+export type ChampionCategory = 'champion' | 'legend' | 'special';
 
 export type PlayStyleTrait = 'tactical' | 'positional' | 'balanced' | 'romantic';
 

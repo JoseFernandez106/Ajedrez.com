@@ -23,16 +23,18 @@ type LabMode = 'finales' | 'puzzles';
 
 interface EndgameTacticsLabViewProps {
   uid: string;
+  initialMode?: LabMode;
   onPuzzleSolved?: () => void;
   onEndgameWon?: () => void;
 }
 
 export const EndgameTacticsLabView: React.FC<EndgameTacticsLabViewProps> = ({
   uid,
+  initialMode = 'finales',
   onPuzzleSolved,
   onEndgameWon,
 }) => {
-  const [labMode, setLabMode] = useState<LabMode>('finales');
+  const [labMode, setLabMode] = useState<LabMode>(initialMode);
 
   // --- Finales State ---
   const [activeDrill, setActiveDrill] = useState<EndgameDrill>(ENDGAME_DRILLS[0]);
